@@ -6,6 +6,8 @@ import string
 from contextlib import contextmanager
 from datetime import datetime
 
+from werkzeug.security import generate_password_hash, check_password_hash
+
 DB_NAME = 'santa.db'  # файл базы создаётся рядом с местом запуска
 
 logger = logging.getLogger(__name__)
@@ -45,6 +47,16 @@ class AdminCodeInvalidError(Exception):
 
 class ResultsNotAllowedError(Exception):
     """Бизнес-ситуация: организатор не поставил галочку показа результатов."""
+    pass
+
+
+class UserAlreadyExistsError(Exception):
+    """Бизнес-ситуация: пользователь с таким email уже зарегистрирован."""
+    pass
+
+
+class InvalidCredentialsError(Exception):
+    """Бизнес-ситуация: неверный email или пароль при входе."""
     pass
 
 
@@ -171,6 +183,31 @@ def init_db():
             FOREIGN KEY (room_id) REFERENCES rooms (id),
             FOREIGN KEY (giver_id) REFERENCES participants (id),
             FOREIGN KEY (receiver_id) REFERENCES participants (id)
+        )
+    ''')
+
+    # ---------- Аккаунты пользователей и их вишлисты ----------
+    # users     — зарегистрированные пользователи (email уникален, пароль — только хеш)
+    # wishlists — пожелания пользователя (одна запись = один желанный подарок)
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            email TEXT NOT NULL UNIQUE,     -- логин; один email = один аккаунт
+            password_hash TEXT NOT NULL,    -- только хеш, открытый пароль не храним
+            name TEXT,
+            created_at TEXT DEFAULT (datetime('now'))
+        )
+    ''')
+
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS wishlists (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            title TEXT NOT NULL,            -- название желанного подарка
+            description TEXT,
+            url TEXT,                       -- ссылка на товар (необязательно)
+            created_at TEXT DEFAULT (datetime('now')),
+            FOREIGN KEY (user_id) REFERENCES users (id)
         )
     ''')
 
@@ -616,6 +653,82 @@ def get_all_results(room_id):
              "receiver": row['receiver_name'],
              "wish": row['receiver_wish']}
             for row in rows]
+
+
+# ---------- Пользователи и вишлисты ----------
+
+def _validate_email(email):
+    """Базовая валидация email: есть @ и точка в домене. Возвращает нормализованный email."""
+    if not isinstance(email, str) or '@' not in email or '.' not in email.split('@', 1)[1]:
+        raise ValueError("Укажите корректный email")
+    return email.strip().lower()
+
+
+def _validate_password(password):
+    """Пароль: непустая строка разумной длины. Открытый пароль нигде не сохраняем."""
+    if not isinstance(password, str) or not password:
+        raise ValueError("Пароль обязателен и не может быть пустым")
+    if len(password) < 6:
+        raise ValueError("Пароль должен содержать минимум 6 символов")
+    return password
+
+
+def register_user(email, password, name=None):
+    """Регистрирует пользователя. Хранит только хеш пароля (werkzeug.security).
+    Бросает ValueError при невалидных данных,
+    UserAlreadyExistsError если email уже занят."""
+    email = _validate_email(email)
+    password = _validate_password(password)
+
+    if name is not None and not isinstance(name, str):
+        raise ValueError("Имя должно быть строкой")
+    name = name.strip() if isinstance(name, str) else None
+    name = name or None
+
+    # generate_password_hash сам выбирает безопасный алгоритм (pbkdf2/scrypt)
+    # и добавляет соль — одинаковые пароли дают разные хеши
+    password_hash = generate_password_hash(password)
+
+    with db_cursor() as cursor:
+        # UNIQUE(email) в базе ловит дубликат, даже при одновременных запросах
+        try:
+            cursor.execute(
+                'INSERT INTO users (email, password_hash, name) VALUES (?, ?, ?)',
+                (email, password_hash, name)
+            )
+        except sqlite3.IntegrityError:
+            raise UserAlreadyExistsError("Пользователь с таким email уже зарегистрирован")
+        new_id = cursor.lastrowid
+
+    # password_hash наружу не отдаём
+    return {"id": new_id, "email": email, "name": name}
+
+
+def authenticate_user(email, password):
+    """Проверяет email/пароль и возвращает пользователя (без хеша).
+    Бросает ValueError при невалидных данных,
+    InvalidCredentialsError если email не найден или пароль неверный.
+
+    Одинаковая ошибка для «нет пользователя» и «неверный пароль» — чтобы
+    нельзя было перебором выяснить, какие email зарегистрированы."""
+    if not isinstance(email, str) or not email.strip():
+        raise ValueError("Поле email обязательно и не может быть пустым")
+    if not isinstance(password, str) or not password:
+        raise ValueError("Пароль обязателен и не может быть пустым")
+    email = email.strip().lower()
+
+    with db_cursor() as cursor:
+        cursor.execute(
+            'SELECT id, email, name, password_hash FROM users WHERE email = ?',
+            (email,)
+        )
+        row = cursor.fetchone()
+
+    # check_password_hash сравнивает пароль с хешем за постоянное время
+    if row is None or not check_password_hash(row['password_hash'], password):
+        raise InvalidCredentialsError("Неверный email или пароль")
+
+    return {"id": row['id'], "email": row['email'], "name": row['name']}
 
 
 if __name__ == '__main__':

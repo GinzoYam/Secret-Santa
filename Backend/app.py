@@ -1,6 +1,9 @@
 import hmac
 import logging
+import os
+from datetime import datetime, timedelta, timezone
 
+import jwt
 from flask import Flask, jsonify, request
 from flask_cors import CORS
 
@@ -8,15 +11,39 @@ from db import (init_db, create_room, get_room, add_participant,
                 get_participants, perform_shuffle, get_assignment_result,
                 set_show_results, get_room_results,
                 get_all_rooms, get_all_results,
+                register_user, authenticate_user,
                 RoomNotFoundError, DuplicateError, ParticipantNotFoundError,
                 ShuffleNotDoneError, AdminCodeInvalidError,
-                ResultsNotAllowedError)
+                ResultsNotAllowedError, UserAlreadyExistsError,
+                InvalidCredentialsError)
 from notifications import notify_participants
 
 app = Flask(__name__)
 CORS(app)
 
 logger = logging.getLogger(__name__)
+
+# ---------- JWT ----------
+# Секрет подписи токена. В реальном проекте задаётся переменной окружения,
+# учебный дефолт — только для локального запуска (токены с ним подделываемы).
+JWT_SECRET = os.environ.get('JWT_SECRET', 'dev-secret-change-me-0123456789abcdef')
+JWT_ALGORITHM = 'HS256'
+JWT_EXPIRES_HOURS = int(os.environ.get('JWT_EXPIRES_HOURS', '24'))
+
+
+def create_access_token(user):
+    """Выпускает JWT-токен для пользователя. В payload — id и email (sub)."""
+    now = datetime.now(timezone.utc)
+    payload = {
+        'sub': str(user['id']),
+        'email': user['email'],
+        'iat': now,
+        'exp': now + timedelta(hours=JWT_EXPIRES_HOURS),
+    }
+    token = jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
+    # PyJWT < 2 возвращает bytes — приводим к str для JSON
+    return token if isinstance(token, str) else token.decode('utf-8')
+
 
 # ---------- Супер-админ ----------
 # Бизнес-смысл: служебный доступ ко всем комнатам и всем парам.
@@ -87,6 +114,70 @@ def home():
     except Exception:
         # Сюда теоретически попасть сложно, но по единому стандарту
         # каждый эндпоинт должен уметь отчитаться об ошибке в лог
+        logger.exception("Необработанная ошибка запроса")
+        return error_response("Внутренняя ошибка", 500)
+
+
+# ---------- Аккаунты: регистрация и вход ----------
+# Бизнес-логика: пользователь регистрируется (email + пароль), пароль хранится
+# только в виде хеша. Вход выдаёт JWT-токен — им клиент подтверждает личность
+# в защищённых запросах (заголовок Authorization: Bearer <token>).
+
+@app.route('/api/register', methods=['POST'])
+def register_endpoint():
+    """Регистрация. Тело: {'email', 'password', 'name' (необязательно)}."""
+    data = json_body()
+    email = data.get('email')
+    password = data.get('password')
+    name = data.get('name')
+
+    if not isinstance(email, str) or not email.strip():
+        return error_response("Поле email обязательно и не может быть пустым", 400)
+    if not isinstance(password, str) or not password:
+        return error_response("Поле password обязательно и не может быть пустым", 400)
+
+    try:
+        user = register_user(email, password, name)
+        # 201 Created: аккаунт создан. Пароль и его хеш не возвращаем.
+        return jsonify({
+            "success": True,
+            "data": user,
+            "message": "Пользователь зарегистрирован"
+        }), 201
+    except ValueError as e:              # невалидные email/пароль -> 400
+        return error_response(str(e), 400)
+    except UserAlreadyExistsError as e:  # email занят -> 409 Conflict
+        return error_response(str(e), 409)
+    except Exception:
+        logger.exception("Необработанная ошибка запроса")
+        return error_response("Внутренняя ошибка", 500)
+
+
+@app.route('/api/login', methods=['POST'])
+def login_endpoint():
+    """Вход. Тело: {'email', 'password'}. Возвращает JWT-токен и данные пользователя."""
+    data = json_body()
+    email = data.get('email')
+    password = data.get('password')
+
+    if not isinstance(email, str) or not email.strip():
+        return error_response("Поле email обязательно и не может быть пустым", 400)
+    if not isinstance(password, str) or not password:
+        return error_response("Поле password обязательно и не может быть пустым", 400)
+
+    try:
+        user = authenticate_user(email, password)
+        token = create_access_token(user)
+        return jsonify({
+            "success": True,
+            "data": {"token": token, "user": user},
+            "message": "Вход выполнен"
+        })
+    except ValueError as e:              # невалидные данные -> 400
+        return error_response(str(e), 400)
+    except InvalidCredentialsError:      # email/пароль не совпали -> 401
+        return error_response("Неверный email или пароль", 401)
+    except Exception:
         logger.exception("Необработанная ошибка запроса")
         return error_response("Внутренняя ошибка", 500)
 
