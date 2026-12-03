@@ -1,0 +1,527 @@
+/* ========================================= */
+/* ОБЩИЕ СТИЛИ ДЛЯ ЛЕНДИНГА                  */
+/* ========================================= */
+.landing-page {
+  background-color: #f8f9fa; 
+  font-family: Arial, sans-serif;
+  color: #333;
+  overflow-x: hidden;
+  color-scheme: light; 
+}
+
+/* --- ШАПКА --- */
+.landing-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 50px; /* Уменьшили вертикальный отступ (было 15px) */
+  background-color: #fff;
+  position: sticky;
+  top: 0;
+  z-index: 100;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08); /* Добавили мягкую тень */
+  transition: all 0.3s ease;
+}
+
+.logo-container .logo-img {
+  height: 45px; /* Уменьшили логотип, чтобы шапка стала ниже (было 60px) */
+}
+
+.header-nav {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+}
+
+.header-btn {
+  padding: 10px 20px;
+  border-radius: 8px;
+  text-decoration: none;
+  font-weight: bold;
+  font-size: 14px;
+  transition: all 0.2s;
+}
+
+.btn-green { background-color: #1f7a6a; color: #fff; }
+.btn-green:hover { background-color: #166052; }
+.btn-red { background-color: #d32f2f; color: #fff; }
+.btn-red:hover { background-color: #b71c1c; }
+
+.user-avatar {
+  width: 40px;
+  height: 40px;
+  background-color: #d32f2f;
+  color: #fff;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: bold;
+  font-size: 18px;
+}
+
+/* --- ГЕРОЙ-СЕКЦИЯ --- */
+.hero-section {
+  padding: 40px 0 80px;
+  text-align: center;
+  background-color: #fff;
+  position: relative;
+  overflow: hidden;
+}
+
+.hero-content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  position: relative;
+}
+
+.hero-title-wrapper {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 10px;
+}
+
+.hero-title {
+  font-family: 'Arial', sans-serif; /* Убрали Black и Impact */
+  font-size: 62px;
+  font-weight: bold; /* Вместо 900 */
+  margin: 0;
+  letter-spacing: 1px; /* Немного увеличили трекинг для читаемости */
+  color: #000;
+  text-transform: uppercase;
+  position: relative;
+  z-index: 2;
+  line-height: 1;
+}
+
+/* Позиционирование иконок относительно текста */
+.title-icon {
+  position: absolute;
+  z-index: 1;
+}
+
+.gift-icon {
+  height: 60px;
+  top: -30px; /* Подняли выше (примерно на половину высоты) */
+  left: -20px; /* Приблизили к тексту */
+  transform: rotate(-10deg);
+}
+
+.stocking-icon {
+  height: 75px;
+  bottom: -60px; /* Опустили ниже (примерно на половину высоты) */
+  right: -30px; /* Приблизили к тексту */
+  transform: rotate(15deg);
+}
+
+.hero-subtitle {
+  font-family: Arial, sans-serif;
+  font-size: 18px; /* Увеличили размер (было 14px) */
+  font-weight: 500; /* Сделали чуть жирнее */
+  line-height: 1.4;
+  color: #000; /* Сделали цвет темнее */
+  margin: 0 0 30px; /* Чуть увеличили отступ снизу */
+  text-align: center;
+}
+
+.hero-btn {
+  display: inline-block;
+  background-color: #d32f2f;
+  color: #fff;
+  padding: 12px 30px;
+  border-radius: 6px;
+  text-decoration: none;
+  font-weight: bold;
+  font-size: 14px;
+  transition: background 0.2s;
+  box-shadow: 0 4px 10px rgba(211, 47, 47, 0.3);
+}
+.hero-btn:hover { background-color: #b71c1c; }
+
+/* Коллаж картинок (без изменений) */
+/* Коллаж картинок */
+.hero-collage {
+  display: flex;
+  justify-content: space-between; 
+  align-items: center; /* Выравниваем по центру для дуги */
+  width: 100vw; 
+  margin-top: 40px;
+  padding: 0 20px; 
+  box-sizing: border-box;
+  position: relative;
+}
+
+.collage-img {
+  border-radius: 15px;
+  object-fit: cover;
+  box-shadow: 0 15px 30px rgba(0,0,0,0.15); /* Мягкая тень */
+  flex-shrink: 0;
+}
+
+/* Настраиваем индивидуально каждую фотку под референс */
+.img-1 { 
+  width: 280px; 
+  height: 380px; 
+  transform: rotate(15deg) translateY(20px) translateX(-40px); /* Уводим влево за край */
+  z-index: 1;
+}
+
+.img-2 { 
+  width: 300px; 
+  height: 400px; 
+  transform: rotate(-6deg) translateY(-10px); 
+  z-index: 2; 
+}
+
+.img-3 { 
+  width: 320px; 
+  height: 440px; 
+  transform: rotate(-6deg) translateY(40px); /* Санта опущен вниз */
+  z-index: 3;
+}
+
+.img-4 { 
+  width: 300px; 
+  height: 400px; 
+  transform: rotate(6deg) translateY(-10px); 
+  z-index: 2;
+}
+
+.img-5 { 
+  width: 280px; 
+  height: 380px; 
+  transform: rotate(-5deg) translateY(20px) translateX(40px); /* Уводим вправо за край */
+  z-index: 1;
+}
+/* --- СЕКЦИЯ "ЧТО ТАКОЕ" --- */
+.about-section {
+  display: flex;
+  max-width: 1100px;
+  margin: 60px auto;
+  padding: 0 20px;
+  gap: 30px;
+  align-items: stretch;
+}
+
+.about-card {
+  flex: 1;
+  background-color: #1f7a6a;
+  color: #fff;
+  padding: 40px;
+  border-radius: 16px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.about-card h2 {
+  font-size: 32px;
+  line-height: 1.1;
+  margin-top: 0;
+  text-transform: uppercase;
+  text-align: left;
+  letter-spacing: 0.5px;
+}
+
+.about-card p {
+  font-size: 15px;
+  line-height: 1.5;
+  margin-bottom: 30px;
+  text-align: left;
+}
+
+.about-btn {
+  background-color: #d32f2f;
+  color: #fff;
+  padding: 12px 25px;
+  border: none;
+  border-radius: 6px;
+  font-weight: bold;
+  font-size: 15px;
+  cursor: pointer;
+  align-self: flex-start;
+}
+
+.about-image-container {
+  flex: 1.2;
+  position: relative;
+  border-radius: 16px;
+  overflow: hidden;
+}
+
+.about-img { width: 100%; height: 100%; object-fit: cover; }
+
+.carousel-controls {
+  position: absolute;
+  bottom: 15px;
+  right: 15px;
+  display: flex;
+  gap: 8px;
+}
+
+.arrow-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: #fff;
+  border: none;
+  font-size: 18px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* --- FAQ --- */
+.faq-section {
+  max-width: 1100px;
+  margin: 60px auto;
+  padding: 0 20px;
+  position: relative;
+}
+
+.section-title {
+  font-size: 32px;
+  text-align: left;
+  margin-bottom: 30px;
+  text-transform: uppercase;
+  color: #000;
+  letter-spacing: 0.5px;
+}
+
+.faq-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 900px;
+}
+
+.faq-item {
+  background: #fff;
+  border-radius: 8px;
+  padding: 18px 25px;
+  box-shadow: 0 2px 5px rgba(0,0,0,0.03);
+  cursor: pointer;
+  border: 1px solid #eee;
+}
+
+.faq-question {
+  display: flex;
+  justify-content: space-between;
+  font-weight: bold;
+  font-size: 16px;
+  text-align: left;
+}
+
+.faq-answer {
+  margin-top: 15px;
+  font-size: 15px;
+  color: #555;
+  line-height: 1.5;
+  text-align: left;
+}
+
+.holly-decor {
+  position: absolute;
+  right: -30px;
+  top: 40%;
+  width: 180px;
+  height: 180px;
+  pointer-events: none;
+}
+.holly-decor img { width: 100%; height: auto; }
+
+
+/* --- ПРАВИЛА --- */
+.rules-section {
+  max-width: 1100px;
+  margin: 60px auto;
+  padding: 0 20px;
+}
+
+.rules-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 20px;
+  grid-auto-rows: 1fr; /* Все карточки в ряду одинаковой высоты */
+}
+
+.rule-card {
+  border-radius: 16px;
+  padding: 30px; /* Чуть увеличили отступ */
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start; /* Текст прижат к верху */
+  min-height: 280px;
+}
+
+.green-card { background-color: #1f7a6a; color: #fff; }
+.red-card { background-color: #d32f2f; color: #fff; }
+
+/* Контент (заголовок и текст) */
+.rule-content {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 15px; /* Расстояние между заголовком и текстом */
+}
+
+.green-card h3, .red-card h3 {
+  font-size: 22px;
+  margin: 0;
+  text-align: left;
+  font-weight: bold;
+}
+
+.green-card p, .red-card p {
+  font-size: 15px;
+  line-height: 1.4;
+  opacity: 0.95;
+  text-align: left;
+  margin: 0;
+  max-width: 90%; /* Чтобы текст не налезал на узор */
+}
+
+/* --- ЗАГОТОВКИ ПОД УЗОРЫ (в левом нижнем углу) --- */
+.rule-decor {
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+  bottom: -10px; /* Прижимаем к низу */
+  left: -10px;   /* Прижимаем к левому краю */
+}
+
+.decor-branch {
+  width: 180px;
+  height: 173px;
+}
+
+.decor-bell {
+  width: 180px;
+  height: 180px;
+  left: auto;   /* Отменяем прижатие влево */
+  right: -20px; /* Прижимаем вправо */
+}
+
+.decor-candy {
+  width: 160px;
+  height: 160px;
+}
+
+.decor-gift {
+  width: 140px;
+  height: 140px;
+}
+
+.rule-decor img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+/* Карточки с картинками (без изменений) */
+.image-card {
+  padding: 0;
+}
+
+.image-card img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* --- ФУТЕР --- */
+.landing-footer {
+  background-color: #1f7a6a;
+  color: #fff;
+  padding: 30px 20px;
+  margin-top: 60px;
+}
+
+.footer-content {
+  max-width: 1100px;
+  margin: 0 auto;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.footer-logo {
+  font-size: 36px;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+}
+
+.footer-links {
+  display: flex;
+  gap: 30px;
+}
+
+.footer-link {
+  background: none;
+  border: none;
+  color: #fff;
+  font-size: 15px;
+  cursor: pointer;
+  opacity: 0.9;
+  transition: opacity 0.2s;
+}
+
+.footer-link:hover { opacity: 1; text-decoration: underline; }
+
+.footer-copyright {
+  font-size: 13px;
+  opacity: 0.7;
+}
+
+/* --- АДАПТИВНОСТЬ --- */
+@media (max-width: 768px) {
+  .landing-header { padding: 10px 20px; }
+  .logo-container .logo-img { height: 40px; }
+  
+  .hero-title { font-size: 32px; flex-direction: column; gap: 10px; }
+  .title-icon-img { height: 50px; }
+  .title-icon-img:last-child { height: 50px; }
+  
+  .hero-collage { flex-wrap: wrap; gap: 10px; }
+  .collage-img { width: 45%; height: auto; transform: none !important; margin: 0 !important; }
+  
+  .about-section { flex-direction: column; gap: 20px; }
+  
+  .rules-grid { grid-template-columns: 1fr; grid-auto-rows: auto; }
+  .rule-card { min-height: auto; }
+  
+  .footer-content { flex-direction: column; gap: 15px; text-align: center; }
+  .footer-logo { font-size: 24px; }
+  .footer-links { flex-wrap: wrap; justify-content: center; }
+  
+  .holly-decor { display: none; }
+
+  .hero-collage {
+    padding: 0 10px;
+    gap: 10px;
+    justify-content: center; /* На телефоне лучше по центру */
+    flex-wrap: wrap;
+  }
+  
+  .collage-img {
+    width: 45% !important; 
+    height: 200px !important;
+    transform: none !important; 
+    margin: 0 !important;
+  }
+  
+  /* Убираем сдвиги за экран на мобилке */
+  .img-1, .img-5 {
+    transform: none;
+  }
+}
+
+
