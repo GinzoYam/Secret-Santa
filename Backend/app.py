@@ -12,10 +12,13 @@ from db import (init_db, create_room, get_room, add_participant,
                 set_show_results, get_room_results,
                 get_all_rooms, get_all_results,
                 register_user, authenticate_user,
+                get_user_profile, update_user_profile,
+                add_wishlist_item, get_wishlist, delete_wishlist_item,
                 RoomNotFoundError, DuplicateError, ParticipantNotFoundError,
                 ShuffleNotDoneError, AdminCodeInvalidError,
                 ResultsNotAllowedError, UserAlreadyExistsError,
-                InvalidCredentialsError)
+                InvalidCredentialsError, UserNotFoundError,
+                WishlistItemNotFoundError)
 from notifications import notify_participants
 
 app = Flask(__name__)
@@ -43,6 +46,33 @@ def create_access_token(user):
     token = jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
     # PyJWT < 2 возвращает bytes — приводим к str для JSON
     return token if isinstance(token, str) else token.decode('utf-8')
+
+
+def current_user_id():
+    """Достаёт id пользователя из JWT в заголовке Authorization: Bearer <token>.
+    Возвращает id (int) либо None, если токена нет / он невалиден или истёк.
+    Единая точка проверки подлинности для защищённых ручек профиля/вишлиста."""
+    header = request.headers.get('Authorization', '')
+    if not header.startswith('Bearer '):
+        return None
+    token = header[len('Bearer '):].strip()
+    if not token:
+        return None
+    try:
+        payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+        return int(payload['sub'])
+    except (jwt.PyJWTError, KeyError, ValueError):
+        # Невалидная подпись, истёкший срок, битый payload — все случаи 401
+        return None
+
+
+def require_user():
+    """Проверяет JWT. Возвращает (user_id, None) если доступ разрешён,
+    иначе (None, (ответ, статус)) с 401."""
+    user_id = current_user_id()
+    if user_id is None:
+        return None, error_response("Требуется авторизация", 401)
+    return user_id, None
 
 
 # ---------- Супер-админ ----------
@@ -182,7 +212,129 @@ def login_endpoint():
         return error_response("Внутренняя ошибка", 500)
 
 
-# ---------- Комнаты ----------
+# ---------- Профиль пользователя (требует JWT) ----------
+# Бизнес-логика: авторизованный пользователь смотрит и редактирует свой профиль.
+# Личность определяется токеном (sub = user id), поэтому чужой профиль недоступен.
+
+@app.route('/api/profile', methods=['GET'])
+def get_profile_endpoint():
+    """Профиль текущего пользователя. Требует заголовок Authorization: Bearer <token>."""
+    user_id, denied = require_user()
+    if denied is not None:
+        return denied
+
+    try:
+        profile = get_user_profile(user_id)
+        return jsonify({"success": True, "data": profile})
+    except UserNotFoundError:
+        return error_response("Пользователь не найден", 404)
+    except Exception:
+        logger.exception("Необработанная ошибка запроса")
+        return error_response("Внутренняя ошибка", 500)
+
+
+@app.route('/api/profile', methods=['PUT'])
+def update_profile_endpoint():
+    """Редактирование профиля. Тело: {'name', 'password'} — оба необязательны.
+    Переданные поля обновляются, остальные остаются прежними."""
+    user_id, denied = require_user()
+    if denied is not None:
+        return denied
+
+    data = json_body()
+    name = data.get('name')
+    password = data.get('password')
+
+    try:
+        profile = update_user_profile(user_id, name=name, password=password)
+        return jsonify({
+            "success": True,
+            "data": profile,
+            "message": "Профиль обновлён"
+        })
+    except ValueError as e:              # невалидное имя/пароль -> 400
+        return error_response(str(e), 400)
+    except UserNotFoundError:
+        return error_response("Пользователь не найден", 404)
+    except Exception:
+        logger.exception("Необработанная ошибка запроса")
+        return error_response("Внутренняя ошибка", 500)
+
+
+# ---------- Вишлист (требует JWT) ----------
+# Бизнес-логика: пользователь ведёт список желанных подарков. Подарки привязаны
+# к user_id из токена, поэтому чужой вишлист ни увидеть, ни изменить нельзя.
+
+@app.route('/api/wishlist', methods=['GET'])
+def get_wishlist_endpoint():
+    """Список подарков текущего пользователя."""
+    user_id, denied = require_user()
+    if denied is not None:
+        return denied
+
+    try:
+        items = get_wishlist(user_id)
+        return jsonify({"success": True, "data": items})
+    except UserNotFoundError:
+        return error_response("Пользователь не найден", 404)
+    except Exception:
+        logger.exception("Необработанная ошибка запроса")
+        return error_response("Внутренняя ошибка", 500)
+
+
+@app.route('/api/wishlist', methods=['POST'])
+def add_wishlist_item_endpoint():
+    """Добавить подарок. Тело: {'title', 'description'?, 'url'?}."""
+    user_id, denied = require_user()
+    if denied is not None:
+        return denied
+
+    data = json_body()
+    title = data.get('title')
+    description = data.get('description')
+    url = data.get('url')
+
+    if not isinstance(title, str) or not title.strip():
+        return error_response("Название подарка обязательно и не может быть пустым", 400)
+
+    try:
+        item = add_wishlist_item(user_id, title,
+                                 description=description, url=url)
+        return jsonify({
+            "success": True,
+            "data": item,
+            "message": "Подарок добавлен"
+        }), 201
+    except ValueError as e:              # невалидные данные -> 400
+        return error_response(str(e), 400)
+    except UserNotFoundError:
+        return error_response("Пользователь не найден", 404)
+    except Exception:
+        logger.exception("Необработанная ошибка запроса")
+        return error_response("Внутренняя ошибка", 500)
+
+
+@app.route('/api/wishlist/<int:item_id>', methods=['DELETE'])
+def delete_wishlist_item_endpoint(item_id):
+    """Удалить подарок из своего вишлиста по id."""
+    user_id, denied = require_user()
+    if denied is not None:
+        return denied
+
+    try:
+        result = delete_wishlist_item(user_id, item_id)
+        return jsonify({
+            "success": True,
+            "data": result,
+            "message": "Подарок удалён"
+        })
+    except UserNotFoundError:
+        return error_response("Пользователь не найден", 404)
+    except WishlistItemNotFoundError:    # нет подарка или он чужой -> 404
+        return error_response("Подарок не найден в вашем вишлисте", 404)
+    except Exception:
+        logger.exception("Необработанная ошибка запроса")
+        return error_response("Внутренняя ошибка", 500)
 # Бизнес-логика: комната — это «сессия Тайного Санты». У неё есть название
 # для людей и уникальный код (room_code), по которому участники найдут её.
 

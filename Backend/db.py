@@ -60,6 +60,16 @@ class InvalidCredentialsError(Exception):
     pass
 
 
+class UserNotFoundError(Exception):
+    """Бизнес-ситуация: пользователя с таким id не существует."""
+    pass
+
+
+class WishlistItemNotFoundError(Exception):
+    """Бизнес-ситуация: подарка с таким id нет в вишлисте пользователя."""
+    pass
+
+
 # ---------- Контекстный менеджер с откатом транзакций ----------
 # Бизнес-смысл: данные в базе всегда должны быть в «честном» состоянии.
 # Если операция не выполнена целиком — ничего не должно измениться.
@@ -729,6 +739,132 @@ def authenticate_user(email, password):
         raise InvalidCredentialsError("Неверный email или пароль")
 
     return {"id": row['id'], "email": row['email'], "name": row['name']}
+
+
+# ---------- Профиль пользователя ----------
+
+def get_user_profile(user_id):
+    """Возвращает профиль пользователя по id (без хеша пароля).
+    Бросает UserNotFoundError если пользователя нет."""
+    with db_cursor() as cursor:
+        cursor.execute(
+            'SELECT id, email, name, created_at FROM users WHERE id = ?',
+            (user_id,)
+        )
+        row = cursor.fetchone()
+    if row is None:
+        raise UserNotFoundError(f"Пользователь {user_id} не найден")
+    return dict(row)
+
+
+def update_user_profile(user_id, name=None, password=None):
+    """Редактирует профиль: имя и/или пароль (оба необязательны).
+    Бросает ValueError при невалидных данных,
+    UserNotFoundError если пользователя нет.
+    Возвращает обновлённый профиль без хеша пароля.
+
+    Переданные поля меняются, непереданные (None) — остаются прежними."""
+    if name is not None and not isinstance(name, str):
+        raise ValueError("Имя должно быть строкой")
+    if name is not None:
+        name = name.strip() or None
+
+    if password is not None:
+        password = _validate_password(password)
+        password_hash = generate_password_hash(password)
+    else:
+        password_hash = None
+
+    with db_cursor() as cursor:
+        cursor.execute('SELECT id FROM users WHERE id = ?', (user_id,))
+        if cursor.fetchone() is None:
+            raise UserNotFoundError(f"Пользователь {user_id} не найден")
+
+        # Частичное обновление: COALESCE оставляет текущее значение,
+        # если новое не передано (None). Так PUT не затирает поля нулём.
+        cursor.execute(
+            'UPDATE users SET name = COALESCE(?, name), '
+            'password_hash = COALESCE(?, password_hash) WHERE id = ?',
+            (name, password_hash, user_id)
+        )
+        cursor.execute(
+            'SELECT id, email, name, created_at FROM users WHERE id = ?',
+            (user_id,)
+        )
+        row = cursor.fetchone()
+    return dict(row)
+
+
+# ---------- Вишлист ----------
+
+def add_wishlist_item(user_id, title, description=None, url=None):
+    """Добавляет подарок в вишлист пользователя.
+    Бросает ValueError при невалидных данных,
+    UserNotFoundError если пользователя нет."""
+    if not isinstance(title, str) or not title.strip():
+        raise ValueError("Название подарка обязательно и не может быть пустым")
+    title = title.strip()
+
+    if description is not None and not isinstance(description, str):
+        raise ValueError("Описание должно быть строкой")
+    description = description.strip() if isinstance(description, str) else None
+    description = description or None
+
+    if url is not None and not isinstance(url, str):
+        raise ValueError("Ссылка должна быть строкой")
+    url = url.strip() if isinstance(url, str) else None
+    url = url or None
+
+    with db_cursor() as cursor:
+        cursor.execute('SELECT id FROM users WHERE id = ?', (user_id,))
+        if cursor.fetchone() is None:
+            raise UserNotFoundError(f"Пользователь {user_id} не найден")
+
+        cursor.execute(
+            'INSERT INTO wishlists (user_id, title, description, url) VALUES (?, ?, ?, ?)',
+            (user_id, title, description, url)
+        )
+        new_id = cursor.lastrowid
+
+    return {"id": new_id, "user_id": user_id, "title": title,
+            "description": description, "url": url}
+
+
+def get_wishlist(user_id):
+    """Список подарков пользователя (порядок добавления).
+    Бросает UserNotFoundError если пользователя нет."""
+    with db_cursor() as cursor:
+        cursor.execute('SELECT id FROM users WHERE id = ?', (user_id,))
+        if cursor.fetchone() is None:
+            raise UserNotFoundError(f"Пользователь {user_id} не найден")
+
+        cursor.execute(
+            'SELECT id, user_id, title, description, url, created_at '
+            'FROM wishlists WHERE user_id = ? ORDER BY id',
+            (user_id,)
+        )
+        rows = cursor.fetchall()
+    return [dict(row) for row in rows]
+
+
+def delete_wishlist_item(user_id, item_id):
+    """Удаляет подарок пользователя по id.
+    Бросает UserNotFoundError если пользователя нет,
+    WishlistItemNotFoundError если подарка нет ИЛИ он принадлежит другому
+    пользователю (чужой подарок удалить нельзя)."""
+    with db_cursor() as cursor:
+        cursor.execute('SELECT id FROM users WHERE id = ?', (user_id,))
+        if cursor.fetchone() is None:
+            raise UserNotFoundError(f"Пользователь {user_id} не найден")
+
+        # Удаляем строго в рамках user_id — чужие записи недостижимы
+        cursor.execute(
+            'DELETE FROM wishlists WHERE id = ? AND user_id = ?',
+            (item_id, user_id)
+        )
+        if cursor.rowcount == 0:
+            raise WishlistItemNotFoundError("Подарок не найден в вашем вишлисте")
+    return {"id": item_id, "deleted": True}
 
 
 if __name__ == '__main__':
