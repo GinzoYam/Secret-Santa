@@ -50,7 +50,7 @@ function HomePage() {
     });
   }, []);
 
-  async function handleSubmit(event) {
+    async function handleSubmit(event) {
     event.preventDefault();
     setLoading(true);
     setError('');
@@ -61,7 +61,7 @@ function HomePage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ 
           title, 
-          budget: budget ? Number(budget) : null, // <-- ИСПРАВЛЕНИЕ: бюджет как число
+          budget: budget ? Number(budget) : null,
           event_date: eventDate || null, 
           rules: rules || null 
         }),
@@ -72,6 +72,18 @@ function HomePage() {
       if (!response.ok || !result.success) {
         throw new Error(result.error || 'Не удалось создать комнату');
       }
+
+      // --- НОВОЕ: Сохраняем игру в список "моих игр" ---
+      const myGames = JSON.parse(localStorage.getItem('my_games') || '[]');
+      myGames.push({
+        id: result.data.id,
+        title: title,
+        date: eventDate || 'Не указана',
+        budget: budget || 'Не указан',
+        status: 'active',
+      });
+      localStorage.setItem('my_games', JSON.stringify(myGames));
+      // -------------------------------------------------
 
       localStorage.setItem(`room_${result.data.id}_admin_code`, result.data.admin_code);
       navigate(`/room/${result.data.id}`);

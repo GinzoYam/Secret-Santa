@@ -17,15 +17,16 @@ function LandingPage() {
     <div className="landing-page">
       
       {/* --- ШАПКА --- */}
-      <header className="landing-header">
+            <header className="landing-header">
         <div className="logo-container">
-          {/* Логотип, который вы скинули (глобус с WVE) */}
           <img src="/logo.png" alt="Логотип" className="logo-img" />
         </div>
         <nav className="header-nav">
           <Link to="/create-room" className="header-btn btn-green">Создать игру</Link>
-          <Link to="/room/join" className="header-btn btn-red">Войти в игру</Link>
-          <div className="user-avatar">{userName.charAt(0).toUpperCase()}</div>
+          <Link to="/login" className="header-btn btn-red">Войти в игру</Link>
+          <Link to="/profile" className="user-avatar">
+            {userName.charAt(0).toUpperCase()}
+          </Link>
         </nav>
       </header>
 
