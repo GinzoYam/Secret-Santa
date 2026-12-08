@@ -70,6 +70,11 @@ class WishlistItemNotFoundError(Exception):
     pass
 
 
+class NotRoomAdminError(Exception):
+    """Бизнес-ситуация: действие доступно только организатору комнаты."""
+    pass
+
+
 # ---------- Контекстный менеджер с откатом транзакций ----------
 # Бизнес-смысл: данные в базе всегда должны быть в «честном» состоянии.
 # Если операция не выполнена целиком — ничего не должно измениться.
@@ -137,6 +142,7 @@ def init_db():
             title TEXT NOT NULL,
             room_code TEXT NOT NULL UNIQUE,
             admin_code TEXT,
+            admin_id INTEGER,   -- создатель комнаты (user_id авторизованного организатора)
             show_results INTEGER NOT NULL DEFAULT 0,
             budget REAL,        -- бюджет подарка (необязательный параметр игры)
             event_date TEXT,    -- дата события в формате YYYY-MM-DD
@@ -150,6 +156,8 @@ def init_db():
     columns = {row['name'] for row in cursor.fetchall()}
     if 'admin_code' not in columns:
         cursor.execute('ALTER TABLE rooms ADD COLUMN admin_code TEXT')
+    if 'admin_id' not in columns:
+        cursor.execute('ALTER TABLE rooms ADD COLUMN admin_id INTEGER')
     if 'show_results' not in columns:
         cursor.execute(
             'ALTER TABLE rooms ADD COLUMN show_results INTEGER NOT NULL DEFAULT 0')
@@ -176,10 +184,17 @@ def init_db():
             name TEXT NOT NULL,
             email TEXT NOT NULL,
             wish TEXT,
+            user_id INTEGER,           -- привязка к аккаунту, если участник авторизован
             UNIQUE (room_id, email),   -- бизнес-правило: один email не может войти в комнату дважды
             FOREIGN KEY (room_id) REFERENCES rooms (id)
         )
     ''')
+
+    # Миграция для баз, созданных до появления user_id у участника
+    cursor.execute('PRAGMA table_info(participants)')
+    participant_columns = {row['name'] for row in cursor.fetchall()}
+    if 'user_id' not in participant_columns:
+        cursor.execute('ALTER TABLE participants ADD COLUMN user_id INTEGER')
 
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS assignments (
@@ -263,9 +278,12 @@ def _validate_rules(rules):
     return rules or None
 
 
-def create_room(title, budget=None, event_date=None, rules=None):
+def create_room(title, budget=None, event_date=None, rules=None, admin_id=None):
     """Создаёт комнату. Бросает ValueError при невалидных данных,
     DuplicateError при конфликте уникального room_code.
+
+    admin_id — id авторизованного создателя комнаты (организатора).
+    Именно он получает право проводить жеребьёвку.
 
     Параметры моделирования игры (все необязательные):
       budget     — бюджет подарка (неотрицательное число);
@@ -285,9 +303,9 @@ def create_room(title, budget=None, event_date=None, rules=None):
     with db_cursor() as cursor:
         try:
             cursor.execute(
-                'INSERT INTO rooms (title, room_code, admin_code, budget, event_date, rules) '
-                'VALUES (?, ?, ?, ?, ?, ?)',
-                (title, room_code, admin_code, budget, event_date, rules)
+                'INSERT INTO rooms (title, room_code, admin_code, admin_id, budget, event_date, rules) '
+                'VALUES (?, ?, ?, ?, ?, ?, ?)',
+                (title, room_code, admin_code, admin_id, budget, event_date, rules)
             )
         except sqlite3.IntegrityError:
             # Столкновение сгенерированного кода с существующим (очень редкий случай:
@@ -298,8 +316,21 @@ def create_room(title, budget=None, event_date=None, rules=None):
     # admin_code возвращаем ТОЛЬКО создателю комнаты: это его «ключ»
     # к результатам жеребьёвки. Участникам он не показывается.
     return {"id": new_id, "title": title, "room_code": room_code,
-            "admin_code": admin_code, "budget": budget,
+            "admin_code": admin_code, "admin_id": admin_id, "budget": budget,
             "event_date": event_date, "rules": rules}
+
+
+def require_room_admin(room_id, user_id):
+    """Проверяет, что user_id — организатор комнаты.
+    Бросает RoomNotFoundError если комнаты нет,
+    NotRoomAdminError если пользователь не создатель комнаты."""
+    with db_cursor() as cursor:
+        cursor.execute('SELECT admin_id FROM rooms WHERE id = ?', (room_id,))
+        row = cursor.fetchone()
+    if row is None:
+        raise RoomNotFoundError(f"Комната {room_id} не найдена")
+    if row['admin_id'] is None or row['admin_id'] != user_id:
+        raise NotRoomAdminError("Действие доступно только организатору комнаты")
 
 
 def get_room(room_id):
@@ -319,11 +350,14 @@ def get_room(room_id):
 
 # ---------- Участники ----------
 
-def add_participant(room_id, name, email, wish):
+def add_participant(room_id, name, email, wish, user_id=None):
     """Добавляет участника в комнату.
     Бросает ValueError при невалидных данных,
     RoomNotFoundError если комнаты нет,
-    DuplicateError если email уже есть в этой комнате."""
+    DuplicateError если email уже есть в этой комнате.
+
+    user_id — id авторизованного участника; если передан, привязывает
+    запись к аккаунту, чтобы участник мог найти свою роль без ввода email."""
     # --- Валидация имени: без имени Санта не сможет подписать подарок ---
     if not isinstance(name, str) or not name.strip():
         raise ValueError("Имя обязательно и не может быть пустым")
@@ -353,14 +387,16 @@ def add_participant(room_id, name, email, wish):
         # Бизнес-смысл: один человек не может зайти в одну игру дважды
         try:
             cursor.execute(
-                'INSERT INTO participants (room_id, name, email, wish) VALUES (?, ?, ?, ?)',
-                (room_id, name, email, wish)
+                'INSERT INTO participants (room_id, name, email, wish, user_id) '
+                'VALUES (?, ?, ?, ?, ?)',
+                (room_id, name, email, wish, user_id)
             )
         except sqlite3.IntegrityError:
             raise DuplicateError("Участник с таким email уже есть в этой комнате")
         new_id = cursor.lastrowid
 
-    return {"id": new_id, "room_id": room_id, "name": name, "email": email, "wish": wish}
+    return {"id": new_id, "room_id": room_id, "name": name, "email": email,
+            "wish": wish, "user_id": user_id}
 
 
 def get_participants(room_id):

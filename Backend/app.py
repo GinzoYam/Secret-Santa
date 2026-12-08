@@ -14,11 +14,12 @@ from db import (init_db, create_room, get_room, add_participant,
                 register_user, authenticate_user,
                 get_user_profile, update_user_profile,
                 add_wishlist_item, get_wishlist, delete_wishlist_item,
+                require_room_admin,
                 RoomNotFoundError, DuplicateError, ParticipantNotFoundError,
                 ShuffleNotDoneError, AdminCodeInvalidError,
                 ResultsNotAllowedError, UserAlreadyExistsError,
                 InvalidCredentialsError, UserNotFoundError,
-                WishlistItemNotFoundError)
+                NotRoomAdminError, WishlistItemNotFoundError)
 from notifications import notify_participants
 
 app = Flask(__name__)
@@ -340,7 +341,12 @@ def delete_wishlist_item_endpoint(item_id):
 
 @app.route('/api/rooms', methods=['POST'])
 def create_room_endpoint():
-    """Создание комнаты. Аналог кнопки «Создать комнату» в интерфейсе."""
+    """Создание комнаты. Требует JWT: создатель становится организатором
+    (admin_id), только он сможет провести жеребьёвку."""
+    user_id, denied = require_user()
+    if denied is not None:
+        return denied
+
     data = json_body()
     title = data.get('title')
     budget = data.get('budget')
@@ -353,7 +359,10 @@ def create_room_endpoint():
         return error_response("Название комнаты обязательно и не может быть пустым", 400)
 
     try:
-        room = create_room(title, budget=budget, event_date=event_date, rules=rules)
+        # admin_id берём из токена, а не из тела запроса: клиент не может
+        # назначить организатором другого пользователя
+        room = create_room(title, budget=budget, event_date=event_date,
+                           rules=rules, admin_id=user_id)
         # 201 Created — REST-конвенция: «ресурс успешно создан»
         return jsonify({
             "success": True,
@@ -394,7 +403,13 @@ def get_room_endpoint(room_id):
 
 @app.route('/api/rooms/<int:room_id>/users', methods=['POST'])
 def add_participant_endpoint(room_id):
-    """Регистрация участника в комнате — аналог формы «Присоединиться»."""
+    """Регистрация участника в комнате — аналог формы «Присоединиться».
+    Если пользователь авторизован, участник автоматически привязывается
+    к его аккаунту (user_id из токена)."""
+    # Авторизация необязательна: участник может присоединиться и без аккаунта.
+    # current_user_id() вернёт None, если токена нет или он невалиден.
+    user_id = current_user_id()
+
     data = json_body()
     name = data.get('name')
     email = data.get('email')
@@ -408,7 +423,7 @@ def add_participant_endpoint(room_id):
         return error_response("Укажите корректный email", 400)
 
     try:
-        participant = add_participant(room_id, name, email, wish)
+        participant = add_participant(room_id, name, email, wish, user_id=user_id)
         return jsonify({
             "success": True,
             "data": participant,
@@ -447,12 +462,22 @@ def get_participants_endpoint(room_id):
 @app.route('/api/rooms/<int:room_id>/shuffle', methods=['POST'])
 def shuffle_endpoint(room_id):
     """Проведение жеребьёвки — аналог кнопки «Провести жеребьёвку».
+    Требует JWT организатора: жеребьёвку запускает только создатель комнаты.
     Пары в ответе НЕ отдаём: они секретны.
     Сразу после записи пар участникам «отправляются» письма (запись в лог)."""
+    user_id, denied = require_user()
+    if denied is not None:
+        return denied
+
     try:
+        # Право на жеребьёвку подтверждается токеном: только организатор
+        # (создатель комнаты) может её запустить.
+        require_room_admin(room_id, user_id)
         count = perform_shuffle(room_id)
     except RoomNotFoundError:        # жеребьёвка в несуществующей комнате
         return error_response("Комната не найдена", 404)
+    except NotRoomAdminError:        # чужой не должен запускать жеребьёвку
+        return error_response("Жеребьёвку может провести только организатор комнаты", 403)
     except DuplicateError:           # повторная жеребьёвка -> 409 Conflict
         return error_response("Жеребьёвка уже была проведена — перемешивать нельзя", 409)
     except ValueError as e:          # меньше 3 участников -> 400
