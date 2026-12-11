@@ -505,6 +505,25 @@
   width: 100%;
 }
 
+/* Кнопка "Вернуться к игре" */
+.return-to-game-btn {
+  margin-top: 15px;
+  padding: 10px 15px;
+  background-color: #fff;
+  color: #1f7a6a; /* Зеленый текст */
+  border: none;
+  border-radius: 6px;
+  font-size: 14px;
+  font-weight: bold;
+  cursor: pointer;
+  transition: background-color 0.2s;
+  width: 100%; /* На всю ширину карточки */
+}
+
+.return-to-game-btn:hover {
+  background-color: #f0f0f0;
+}
+
 .save-gift-btn:hover { background-color: #166052; }
 
 /* ========================================= */

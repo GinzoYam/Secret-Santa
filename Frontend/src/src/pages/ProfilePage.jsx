@@ -184,7 +184,7 @@ function ProfilePage() {
             <p className="empty-games">У вас пока нет игр. Создайте первую!</p>
           ) : (
             <div className="games-grid">
-              {filteredGames.map(game => (
+                            {filteredGames.map(game => (
                 <div className="game-card" key={game.id}>
                   <div className="game-card-top">
                     <h4>Название комнаты: {game.title}</h4>
@@ -198,6 +198,15 @@ function ProfilePage() {
                     <p>Дата: {game.date}</p>
                     <p>Мой партнёр: {game.partner || '-'}</p>
                   </div>
+                  {/* Кнопка "Вернуться к игре" только для активных игр */}
+                  {game.status === 'active' && (
+                    <button 
+                      className="return-to-game-btn"
+                      onClick={() => navigate(`/room/${game.id}`)}
+                    >
+                      Вернуться к игре
+                    </button>
+                  )}
                 </div>
               ))}
             </div>
