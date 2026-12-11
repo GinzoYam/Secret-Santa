@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import * as api from '../api';
 import './ProfilePage.css';
 
 const EditIcon = () => (
@@ -51,24 +52,16 @@ function ProfilePage() {
       return;
     }
 
-    // Загрузка игр из localStorage
     const savedGames = JSON.parse(localStorage.getItem('my_games') || '[]');
     setMyGames(savedGames);
 
     const fetchData = async () => {
       try {
-        const profileRes = await fetch('http://localhost:5000/api/profile', {
-          headers: { 'Authorization': `Bearer ${token}` },
-        });
-        const profileData = await profileRes.json();
-        if (profileRes.ok && profileData.success) setProfile(profileData.data);
+        const profileData = await api.getProfile();
+        setProfile(profileData.data);
 
-        const wishRes = await fetch('http://localhost:5000/api/wishlist', {
-          headers: { 'Authorization': `Bearer ${token}` },
-        });
-        const wishData = await wishRes.json();
-        if (wishRes.ok && wishData.success) setWishlist(wishData.data);
-
+        const wishData = await api.getWishlist();
+        setWishlist(wishData.data);
       } catch (err) {
         console.error(err);
       } finally {
@@ -108,51 +101,27 @@ function ProfilePage() {
     };
 
     try {
-      let response;
       if (editingItem) {
-        response = await fetch(`http://localhost:5000/api/wishlist/${editingItem.id}`, {
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${token}`,
-          },
-          body: JSON.stringify(payload),
-        });
+        // Используем новую функцию из api.js
+        const result = await api.updateWishlistItem(editingItem.id, payload);
+        setWishlist(wishlist.map(item => item.id === editingItem.id ? result.data : item));
+        setIsModalOpen(false);
       } else {
-        response = await fetch('http://localhost:5000/api/wishlist', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${token}`,
-          },
-          body: JSON.stringify(payload),
-        });
-      }
-
-      const result = await response.json();
-      if (response.ok && result.success) {
-        if (editingItem) {
-          setWishlist(wishlist.map(item => item.id === editingItem.id ? result.data : item));
-        } else {
-          setWishlist([...wishlist, result.data]);
-        }
+        const result = await api.addWishlistItem(payload);
+        setWishlist([...wishlist, result.data]);
         setIsModalOpen(false);
       }
     } catch (err) {
       console.error(err);
+      alert('Ошибка сохранения: ' + err.message);
     }
   };
 
   const handleDeleteGift = async (itemId) => {
     if (!window.confirm('Удалить этот подарок?')) return;
     try {
-      const response = await fetch(`http://localhost:5000/api/wishlist/${itemId}`, {
-        method: 'DELETE',
-        headers: { 'Authorization': `Bearer ${token}` },
-      });
-      if (response.ok) {
-        setWishlist(wishlist.filter((item) => item.id !== itemId));
-      }
+      await api.deleteWishlistItem(itemId);
+      setWishlist(wishlist.filter((item) => item.id !== itemId));
     } catch (err) {
       console.error(err);
     }
@@ -164,7 +133,6 @@ function ProfilePage() {
     navigate('/');
   };
 
-  // Фильтрация игр
   const filteredGames = myGames.filter(game => {
     if (filterStatus === 'all') return true;
     return game.status === filterStatus;
@@ -198,7 +166,6 @@ function ProfilePage() {
           </div>
         </div>
 
-        {/* Секция "Мои игры" */}
         <div className="section-header">
           <h3>Мои игры</h3>
           <select 
@@ -217,7 +184,7 @@ function ProfilePage() {
             <p className="empty-games">У вас пока нет игр. Создайте первую!</p>
           ) : (
             <div className="games-grid">
-              {filteredGames.map(game => (
+                            {filteredGames.map(game => (
                 <div className="game-card" key={game.id}>
                   <div className="game-card-top">
                     <h4>Название комнаты: {game.title}</h4>
@@ -231,13 +198,21 @@ function ProfilePage() {
                     <p>Дата: {game.date}</p>
                     <p>Мой партнёр: {game.partner || '-'}</p>
                   </div>
+                  {/* Кнопка "Вернуться к игре" только для активных игр */}
+                  {game.status === 'active' && (
+                    <button 
+                      className="return-to-game-btn"
+                      onClick={() => navigate(`/room/${game.id}`)}
+                    >
+                      Вернуться к игре
+                    </button>
+                  )}
                 </div>
               ))}
             </div>
           )}
         </div>
 
-        {/* Секция "Мой вишлист" */}
         <div className="section-header">
           <h3>Мой вишлист</h3>
           <button className="add-wish-btn" onClick={handleOpenAdd}>Добавить подарок +</button>
@@ -270,7 +245,6 @@ function ProfilePage() {
 
       </div>
 
-            {/* Модальное окно */}
       {isModalOpen && (
         <div className="modal-overlay">
           <div className="modal-content">
@@ -281,12 +255,10 @@ function ProfilePage() {
             
             <form onSubmit={handleSaveGift} className="modal-form">
               <div className="modal-top-row">
-                {/* Левая колонка: Иконка */}
                 <div className="modal-gift-icon">
                   <GiftIcon />
                 </div>
 
-                {/* Правая колонка: Поля */}
                 <div className="modal-inputs-grid">
                   <div className="input-group">
                     <label>Название подарка *</label>

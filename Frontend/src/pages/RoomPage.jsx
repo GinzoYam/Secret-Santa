@@ -1,8 +1,8 @@
-import { useParams, Link } from 'react-router-dom'; // <-- Добавлен Link
+import { useParams, Link } from 'react-router-dom';
 import { useState, useEffect, useMemo } from 'react';
+import * as api from '../api';
 import './RoomPage.css';
 
-// --- ИКОНКИ (SVG) ---
 const ClockIcon = () => (
   <svg viewBox="0 0 24 24">
     <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10 10-4.5 10-10S17.5 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm.5-13H11v6l5.2 3.2.8-1.3-4.5-2.7V7z" />
@@ -27,7 +27,6 @@ const StarIcon = () => (
   </svg>
 );
 
-// Компонент снежинки
 const Snowflake = ({ style, char }) => {
   return (
     <div className="snowflake" style={style}>
@@ -39,7 +38,6 @@ const Snowflake = ({ style, char }) => {
 function RoomPage() {
   const { id } = useParams();
 
-  // --- Генерация снежинок ---
   const snowflakes = useMemo(() => {
     const symbols = ['❅', '❆', '★', '🍬', '🍭', '🎄', '🎁', '🔔', '❄️'];
     
@@ -68,17 +66,14 @@ function RoomPage() {
     });
   }, []);
 
-  // Состояния жеребьёвки
   const [shuffleLoading, setShuffleLoading] = useState(false);
   const [shuffleDone, setShuffleDone] = useState(false);
   const [shuffleError, setShuffleError] = useState('');
 
-  // Данные участника
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [wish, setWish] = useState('');
 
-  // Список участников
   const [participants, setParticipants] = useState([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -86,22 +81,18 @@ function RoomPage() {
 
   const [roomInfo, setRoomInfo] = useState(null);
 
-  // Переключение вкладок
   const [activeTab, setActiveTab] = useState('players');
 
-  // Получение личного результата
   const [resultEmail, setResultEmail] = useState('');
   const [resultLoading, setResultLoading] = useState(false);
   const [resultError, setResultError] = useState('');
   const [assignmentResult, setAssignmentResult] = useState(null);
 
-  // Настройки администратора
   const [adminCode] = useState(() => localStorage.getItem(`room_${id}_admin_code`));
   const [showResults, setShowResults] = useState(() => localStorage.getItem(`room_${id}_show_results`) === 'true');
   const [settingsLoading, setSettingsLoading] = useState(false);
   const [settingsError, setSettingsError] = useState('');
 
-  // Все пары жеребьёвки
   const [adminResults, setAdminResults] = useState([]);
   const [adminResultsLoading, setAdminResultsLoading] = useState(false);
   const [adminResultsError, setAdminResultsError] = useState('');
@@ -110,9 +101,7 @@ function RoomPage() {
     setLoading(true);
     setError('');
     try {
-      const response = await fetch(`http://localhost:5000/api/rooms/${id}/users`);
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || 'Ошибка загрузки участников');
+      const result = await api.getParticipants(id);
       setParticipants(result.data || []);
     } catch (error) {
       setError(error.message || 'Не удалось загрузить участников');
@@ -125,14 +114,11 @@ function RoomPage() {
     getParticipants();
   }, [id]);
 
-    useEffect(() => {
+  useEffect(() => {
     const fetchRoomInfo = async () => {
       try {
-        const response = await fetch(`http://localhost:5000/api/rooms/${id}`);
-        const result = await response.json();
-        if (response.ok && result.success) {
-          setRoomInfo(result.data);
-        }
+        const result = await api.getRoom(id);
+        setRoomInfo(result.data);
       } catch (error) {
         console.error('Ошибка загрузки информации о комнате:', error);
       }
@@ -144,13 +130,7 @@ function RoomPage() {
     setAdminResultsLoading(true);
     setAdminResultsError('');
     try {
-      const response = await fetch(`http://localhost:5000/api/rooms/${id}/results`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ admin_code: adminCode })
-      });
-      const result = await response.json();
-      if (!response.ok || !result.success) throw new Error(result.error || 'Не удалось загрузить результаты');
+      const result = await api.getAdminResults(id, adminCode);
       setAdminResults(result.data || []);
     } catch (error) {
       setAdminResultsError(error.message || 'Ошибка загрузки результатов');
@@ -164,13 +144,7 @@ function RoomPage() {
     setSettingsLoading(true);
     setSettingsError('');
     try {
-      const response = await fetch(`http://localhost:5000/api/rooms/${id}/results/settings`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ admin_code: adminCode, show_results: checked })
-      });
-      const result = await response.json();
-      if (!response.ok || !result.success) throw new Error(result.error || 'Не удалось изменить настройку');
+      await api.updateShowResults(id, adminCode, checked);
       setShowResults(checked);
       localStorage.setItem(`room_${id}_show_results`, String(checked));
       if (checked && shuffleDone) await getAdminResults();
@@ -187,9 +161,7 @@ function RoomPage() {
     setShuffleLoading(true);
     setShuffleError('');
     try {
-      const response = await fetch(`http://localhost:5000/api/rooms/${id}/shuffle`, { method: 'POST' });
-      const result = await response.json();
-      if (!response.ok || !result.success) throw new Error(result.error || 'Не удалось провести жеребьёвку');
+      await api.shuffleRoom(id);
       setShuffleDone(true);
       if (showResults && adminCode) await getAdminResults();
     } catch (error) {
@@ -205,13 +177,7 @@ function RoomPage() {
     setResultLoading(true);
     setResultError('');
     try {
-      const response = await fetch(`http://localhost:5000/api/rooms/${id}/result`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: resultEmail })
-      });
-      const result = await response.json();
-      if (!response.ok || !result.success) throw new Error(result.error || 'Не удалось получить результат');
+      const result = await api.getRoomResult(id, resultEmail);
       setAssignmentResult(result.data);
     } catch (error) {
       setResultError(error.message || 'Ошибка соединения с сервером');
@@ -225,13 +191,7 @@ function RoomPage() {
     setSubmitting(true);
     setError('');
     try {
-      const response = await fetch(`http://localhost:5000/api/rooms/${id}/users`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, email, wish })
-      });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || 'Ошибка при добавлении участника');
+      await api.addParticipant(id, { name, email, wish });
       setName('');
       setEmail('');
       setWish('');
@@ -246,45 +206,39 @@ function RoomPage() {
   return (
     <div className="room-page">
       
-      {/* Слой снежинок */}
       <div className="snow-container">
         {snowflakes.map((flake) => (
           <Snowflake key={flake.id} style={flake.style} char={flake.char} />
         ))}
       </div>
 
-      {/* Слой сугробов */}
       <div className="snowdrift-container">
         <div className="snowdrift snow-back back-1"></div>
         <div className="snowdrift snow-back back-2"></div>
         <div className="snowdrift snow-back back-3"></div>
-        
         <div className="snowdrift snow-mid mid-1"></div>
         <div className="snowdrift snow-mid mid-2"></div>
         <div className="snowdrift snow-mid mid-3"></div>
-        
         <div className="snowdrift snow-front front-1"></div>
         <div className="snowdrift snow-front front-2"></div>
         <div className="snowdrift snow-front front-3"></div>
-        
         <div className="snowdrift snow-front snow-center"></div>
       </div>
 
-      {/* Белая плашка с логотипом и буквой Б */}
-      <header className="room-header">
+              <header className="room-header">
         <img src="/logo.png" alt="Логотип" className="room-logo" />
-        <div className="room-account"><span>Б</span></div>
+        <Link to="/profile" className="room-account">
+          <span>{localStorage.getItem('user_name')?.charAt(0).toUpperCase() || 'Б'}</span>
+        </Link>
       </header>
 
-      {/* НОВАЯ КНОПКА "НА ГЛАВНУЮ" */}
       <div className="back-link-container">
         <Link to="/" className="back-link">На главную</Link>
       </div>
 
-      {/* Основная карточка */}
       <main className="main-card">
         <div className="room-info-header">
-                    <div className="room-info-text">
+          <div className="room-info-text">
             <h2>{roomInfo ? roomInfo.title : 'Название комнаты'}</h2>
             
             {roomInfo ? (
@@ -353,7 +307,6 @@ function RoomPage() {
           </>
         )}
 
-                       {/* Форма присоединения (показываем только на вкладке "Все игроки") */}
         {activeTab === 'players' && (
           <form className="join-form" onSubmit={handleSubmit}>
             <h2>Присоединиться к игре</h2>
@@ -383,7 +336,6 @@ function RoomPage() {
           </form>
         )}
 
-        {/* Форма результата (показываем только на вкладке "Мой подопечный") */}
         {activeTab === 'ward' && (
           <div className="result-section">
             {assignmentResult ? (
@@ -418,7 +370,6 @@ function RoomPage() {
             )}
           </div>
         )}
-        
 
         <section className="admin-panel">
           <h2>Панель администратора</h2>
@@ -460,7 +411,7 @@ function RoomPage() {
                 <p>Загрузка результатов...</p>
               ) : adminResultsError ? (
                 <p className="room-error">{adminResultsError}</p>
-                            ) : (
+              ) : (
                 <div className="admin-results-table-wrapper">
                   <table>
                     <thead>
