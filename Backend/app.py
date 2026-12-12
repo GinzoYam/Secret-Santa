@@ -14,12 +14,13 @@ from db import (init_db, create_room, get_room, add_participant,
                 register_user, authenticate_user,
                 get_user_profile, update_user_profile,
                 add_wishlist_item, get_wishlist, delete_wishlist_item,
-                require_room_admin,
+                require_room_admin, finish_room, get_room_stats,
                 RoomNotFoundError, DuplicateError, ParticipantNotFoundError,
                 ShuffleNotDoneError, AdminCodeInvalidError,
                 ResultsNotAllowedError, UserAlreadyExistsError,
                 InvalidCredentialsError, UserNotFoundError,
-                NotRoomAdminError, WishlistItemNotFoundError)
+                NotRoomAdminError, WishlistItemNotFoundError,
+                RoomAlreadyFinishedError)
 from notifications import notify_participants
 
 app = Flask(__name__)
@@ -391,6 +392,64 @@ def get_room_endpoint(room_id):
         return jsonify({"success": True, "data": room})
     except RoomNotFoundError:    # 404, а не 500 — это ожидаемая ситуация,
         return error_response("Комната не найдена", 404)   # а не поломка сервера
+    except Exception:
+        logger.exception("Необработанная ошибка запроса")
+        return error_response("Внутренняя ошибка", 500)
+
+
+# ---------- Завершение игры ----------
+# Бизнес-логика: организатор вручную завершает игру. Момент завершения
+# фиксируется один раз (finished_at) и дальше не меняется — это факт истории.
+
+@app.route('/api/rooms/<int:room_id>/finish', methods=['POST'])
+def finish_room_endpoint(room_id):
+    """Завершение игры. Доступно только организатору комнаты (JWT организатора).
+    Фиксирует время окончания (finished_at)."""
+    user_id, denied = require_user()
+    if denied is not None:
+        return denied
+
+    try:
+        # Право на завершение — как и на жеребьёвку: только создатель комнаты
+        require_room_admin(room_id, user_id)
+        room = finish_room(room_id)
+        return jsonify({
+            "success": True,
+            "data": room,
+            "message": "Игра завершена"
+        })
+    except RoomNotFoundError:            # комнаты нет -> 404
+        return error_response("Комната не найдена", 404)
+    except NotRoomAdminError:            # не организатор -> 403
+        return error_response("Завершить игру может только организатор комнаты", 403)
+    except RoomAlreadyFinishedError:     # повторное завершение -> 409
+        return error_response("Игра в этой комнате уже завершена", 409)
+    except Exception:
+        logger.exception("Необработанная ошибка запроса")
+        return error_response("Внутренняя ошибка", 500)
+
+
+# ---------- Статистика игры ----------
+# Бизнес-логика: по итогам игры показываем время игры, число участников и
+# «твой подопечный». Статистика доступна всем, но чтобы узнать своего
+# подопечного, нужно представиться: email в query (?email=...) или JWT.
+
+@app.route('/api/rooms/<int:room_id>/stats', methods=['GET'])
+def get_room_stats_endpoint(room_id):
+    """Статистика комнаты: время игры, число участников, твой подопечный.
+    Тело не требуется. Кто я — определяем по ?email=... или по JWT (если он есть)."""
+    # email можно передать в query, чтобы узнать подопечного без аккаунта.
+    # Если email не задан — пробуем опознать пользователя по JWT (user_id).
+    email = request.args.get('email')
+    user_id = current_user_id()
+
+    try:
+        stats = get_room_stats(room_id, email=email, user_id=user_id)
+        return jsonify({"success": True, "data": stats})
+    except RoomNotFoundError:
+        return error_response("Комната не найдена", 404)
+    except ParticipantNotFoundError:
+        return error_response("Участник с таким email не найден", 404)
     except Exception:
         logger.exception("Необработанная ошибка запроса")
         return error_response("Внутренняя ошибка", 500)

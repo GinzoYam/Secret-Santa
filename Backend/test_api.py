@@ -182,6 +182,18 @@ def main():
 def run_tests():
     """Все тесты API. Данные после этих тестов будут откачены restore_db()."""
 
+    # ── Подготовка: аккаунт организатора ──
+    # Создание комнаты и жеребьёвка требуют JWT: организатор — это
+    # авторизованный пользователь. Регистрируем его и получаем токен.
+
+    http('POST', '/api/register', 'Подготовка: регистрация организатора',
+         params={'email': 'organizer@test.com', 'password': 'secret1',
+                 'name': 'Организатор'}, expected=201)
+    auth = {'Authorization': 'Bearer ' + json_of(
+        http('POST', '/api/login', 'Подготовка: вход организатора',
+             params={'email': 'organizer@test.com', 'password': 'secret1'},
+             expected=200))['data']['token']}
+
     # ── GET / ──
 
     def test_home():
@@ -194,28 +206,37 @@ def run_tests():
 
     def test_create_room_success():
         data = json_of(http('POST', '/api/rooms', 'Создание комнаты',
-                            params={'title': 'Party'}, expected=201))
+                            params={'title': 'Party'}, headers=auth, expected=201))
         assert data['success'] is True
         assert data['data']['title'] == 'Party'
         assert len(data['data']['room_code']) == 6, 'Код комнаты должен быть 6 символов'
         assert data['data'].get('admin_code'), \
             'Код организатора должен возвращаться при создании комнаты'
+        assert data['data']['created_at'], 'created_at должен быть заполнен'
+        assert data['data']['finished_at'] is None, 'Игра ещё не завершена'
         assert data['message'] == 'Комната создана'
 
     run('Создание комнаты', test_create_room_success)
 
     def test_create_room_without_title():
         data = json_of(http('POST', '/api/rooms', 'Создание комнаты без title',
-                            params={}, expected=400))
+                            params={}, headers=auth, expected=400))
         assert data['success'] is False
         assert 'Название' in data['error'], \
             f'В ошибке должно быть сказано про название: {data["error"]}'
 
     run('Создание комнаты без title даёт 400', test_create_room_without_title)
 
+    def test_create_room_requires_auth():
+        http('POST', '/api/rooms', 'Создание комнаты без токена',
+             params={'title': 'Anon'}, expected=401)
+
+    run('Создание комнаты без токена даёт 401', test_create_room_requires_auth)
+
     def test_create_room_no_json():
         # Flask отвечает 415, если Content-Type не application/json
-        resp = http('POST', '/api/rooms', 'Создание комнаты без JSON-тела')
+        resp = http('POST', '/api/rooms', 'Создание комнаты без JSON-тела',
+                    headers=auth)
         assert resp.status_code in (400, 415), \
             f'Ожидался код 400 или 415, получен {resp.status_code}'
     run('Создание комнаты без JSON-тела даёт 400/415', test_create_room_no_json)
@@ -223,7 +244,8 @@ def run_tests():
     # ── Подготовка: комната для дальнейших тестов ──
 
     room = json_of(http('POST', '/api/rooms', 'Подготовка: тестовая комната',
-                        params={'title': 'Test Room'}, expected=201))['data']
+                        params={'title': 'Test Room'}, headers=auth,
+                        expected=201))['data']
     room_id, room_code = room['id'], room['room_code']
     admin_code = room['admin_code']
 
@@ -287,7 +309,8 @@ def run_tests():
 
     def test_add_participant_same_email_different_room():
         other = json_of(http('POST', '/api/rooms', 'Подготовка: вторая комната',
-                             params={'title': 'Another Room'}, expected=201))['data']
+                             params={'title': 'Another Room'}, headers=auth,
+                             expected=201))['data']
         data = json_of(http('POST', f"/api/rooms/{other['id']}/users",
                             'Тот же email в другой комнате',
                             params={'name': 'Alice', 'email': 'alice@test.com'},
@@ -321,7 +344,8 @@ def run_tests():
 
     def test_get_participants_empty():
         empty = json_of(http('POST', '/api/rooms', 'Подготовка: пустая комната',
-                             params={'title': 'Empty Room'}, expected=201))['data']
+                             params={'title': 'Empty Room'}, headers=auth,
+                             expected=201))['data']
         data = json_of(http('GET', f"/api/rooms/{empty['id']}/users",
                             'Список участников пустой комнаты', expected=200))
         assert data['data'] == [], f'Ожидался пустой список, получено: {data["data"]}'
@@ -332,7 +356,8 @@ def run_tests():
     # ── Результаты для организатора (галочка) ──
 
     org_room = json_of(http('POST', '/api/rooms', 'Подготовка: комната организатора',
-                            params={'title': 'Organizer Room'}, expected=201))['data']
+                            params={'title': 'Organizer Room'}, headers=auth,
+                            expected=201))['data']
     org_room_id = org_room['id']
     org_admin_code = org_room['admin_code']
 
@@ -346,7 +371,7 @@ def run_tests():
     def test_results_hidden_without_checkbox():
         data = json_of(http('POST', f'/api/rooms/{org_room_id}/shuffle',
                             'Подготовка: жеребьёвка комнаты организатора',
-                            expected=200))
+                            headers=auth, expected=200))
         assert data['notifications_sent'] == 3, \
             'После жеребьёвки письма должны уйти всем 3 участникам'
         data = json_of(http('POST', f'/api/rooms/{org_room_id}/results',
@@ -400,6 +425,78 @@ def run_tests():
 
     run('После снятия галочки результаты снова скрыты',
         test_uncheck_results_settings)
+
+    # ── Статистика игры ──
+
+    def test_room_stats_before_finish():
+        data = json_of(http('GET', f'/api/rooms/{org_room_id}/stats?email=ann@test.com',
+                            'Статистика комнаты до завершения', expected=200))
+        stats = data['data']
+        assert stats['participants_count'] == 3, \
+            f'Ожидалось 3 участника, получено: {stats["participants_count"]}'
+        assert stats['is_finished'] is False, 'Игра ещё не завершена'
+        assert stats['finished_at'] is None
+        assert stats['created_at'], 'created_at должен быть заполнен'
+        assert stats['your_ward'] is not None, \
+            'После жеребьёвки у участника должен быть подопечный'
+
+    run('Статистика комнаты: участники и подопечный', test_room_stats_before_finish)
+
+    def test_room_stats_anonymous():
+        data = json_of(http('GET', f'/api/rooms/{org_room_id}/stats',
+                            'Статистика комнаты без идентификации', expected=200))
+        stats = data['data']
+        assert stats['participants_count'] == 3
+        assert stats['your_ward'] is None, \
+            'Без email/JWT подопечного не показываем'
+
+    run('Статистика без email не раскрывает подопечного', test_room_stats_anonymous)
+
+    def test_room_stats_unknown_email():
+        http('GET', f'/api/rooms/{org_room_id}/stats?email=nobody@test.com',
+             'Статистика с чужим email', expected=404)
+
+    run('Статистика с неизвестным email даёт 404', test_room_stats_unknown_email)
+
+    def test_room_stats_not_found():
+        http('GET', '/api/rooms/999999/stats',
+             'Статистика несуществующей комнаты', expected=404)
+
+    run('Статистика несуществующей комнаты даёт 404', test_room_stats_not_found)
+
+    # ── Завершение игры ──
+
+    def test_finish_requires_auth():
+        http('POST', f'/api/rooms/{org_room_id}/finish',
+             'Завершение игры без токена', expected=401)
+
+    run('Завершение игры без токена даёт 401', test_finish_requires_auth)
+
+    def test_finish_room():
+        data = json_of(http('POST', f'/api/rooms/{org_room_id}/finish',
+                            'Завершение игры организатором', headers=auth,
+                            expected=200))
+        assert data['data']['finished_at'] is not None, \
+            'После завершения finished_at должен быть заполнен'
+
+    run('Организатор завершает игру (finished_at фиксируется)', test_finish_room)
+
+    def test_finish_room_twice():
+        http('POST', f'/api/rooms/{org_room_id}/finish',
+             'Повторное завершение игры', headers=auth, expected=409)
+
+    run('Повторное завершение игры даёт 409', test_finish_room_twice)
+
+    def test_room_stats_after_finish():
+        data = json_of(http('GET', f'/api/rooms/{org_room_id}/stats?email=ann@test.com',
+                            'Статистика после завершения', expected=200))
+        stats = data['data']
+        assert stats['is_finished'] is True
+        assert stats['game_duration_seconds'] is not None, \
+            'После завершения время игры должно быть посчитано'
+
+    run('После завершения статистика показывает время игры',
+        test_room_stats_after_finish)
 
     # ── Супер-админ ──
 

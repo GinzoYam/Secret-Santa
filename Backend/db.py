@@ -4,7 +4,7 @@ import random
 import secrets
 import string
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timezone
 
 from werkzeug.security import generate_password_hash, check_password_hash
 
@@ -72,6 +72,11 @@ class WishlistItemNotFoundError(Exception):
 
 class NotRoomAdminError(Exception):
     """Бизнес-ситуация: действие доступно только организатору комнаты."""
+    pass
+
+
+class RoomAlreadyFinishedError(Exception):
+    """Бизнес-ситуация: игра в комнате уже завершена (finished_at выставлен)."""
     pass
 
 
@@ -146,7 +151,9 @@ def init_db():
             show_results INTEGER NOT NULL DEFAULT 0,
             budget REAL,        -- бюджет подарка (необязательный параметр игры)
             event_date TEXT,    -- дата события в формате YYYY-MM-DD
-            rules TEXT          -- правила игры (свободный текст)
+            rules TEXT,         -- правила игры (свободный текст)
+            created_at TEXT DEFAULT (datetime('now')),  -- когда создана комната
+            finished_at TEXT    -- когда игра завершена (NULL, пока идёт)
         )
     ''')
 
@@ -167,6 +174,17 @@ def init_db():
         cursor.execute('ALTER TABLE rooms ADD COLUMN event_date TEXT')
     if 'rules' not in columns:
         cursor.execute('ALTER TABLE rooms ADD COLUMN rules TEXT')
+    if 'created_at' not in columns:
+        # ALTER TABLE в SQLite не принимает неконстантный DEFAULT
+        # (datetime('now') разрешён только в CREATE TABLE). Поэтому добавляем
+        # колонку без DEFAULT и заполняем её отдельным UPDATE.
+        # Старым комнатам проставляем момент миграции как момент создания —
+        # точного времени их создания у нас нет.
+        cursor.execute('ALTER TABLE rooms ADD COLUMN created_at TEXT')
+        cursor.execute("UPDATE rooms SET created_at = datetime('now') "
+                       'WHERE created_at IS NULL')
+    if 'finished_at' not in columns:
+        cursor.execute('ALTER TABLE rooms ADD COLUMN finished_at TEXT')
 
     # У старых комнат кода организатора нет — выдаём его, иначе создатель
     # такой комнаты никогда не сможет подтвердить право видеть результаты.
@@ -302,9 +320,11 @@ def create_room(title, budget=None, event_date=None, rules=None, admin_id=None):
 
     with db_cursor() as cursor:
         try:
+            # created_at задаём явно (datetime('now')), а не полагаемся на DEFAULT:
+            # в базе, где колонка добавлена миграцией, DEFAULT отсутствует.
             cursor.execute(
-                'INSERT INTO rooms (title, room_code, admin_code, admin_id, budget, event_date, rules) '
-                'VALUES (?, ?, ?, ?, ?, ?, ?)',
+                'INSERT INTO rooms (title, room_code, admin_code, admin_id, budget, event_date, rules, created_at) '
+                "VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))",
                 (title, room_code, admin_code, admin_id, budget, event_date, rules)
             )
         except sqlite3.IntegrityError:
@@ -313,11 +333,17 @@ def create_room(title, budget=None, event_date=None, rules=None, admin_id=None):
             raise DuplicateError("Комната с таким кодом уже существует")
         new_id = cursor.lastrowid
 
+        # created_at проставлен выше — читаем его, чтобы вернуть клиенту
+        # ровно то время, что сохранено.
+        cursor.execute('SELECT created_at FROM rooms WHERE id = ?', (new_id,))
+        created_at = cursor.fetchone()['created_at']
+
     # admin_code возвращаем ТОЛЬКО создателю комнаты: это его «ключ»
     # к результатам жеребьёвки. Участникам он не показывается.
     return {"id": new_id, "title": title, "room_code": room_code,
             "admin_code": admin_code, "admin_id": admin_id, "budget": budget,
-            "event_date": event_date, "rules": rules}
+            "event_date": event_date, "rules": rules,
+            "created_at": created_at, "finished_at": None}
 
 
 def require_room_admin(room_id, user_id):
@@ -346,6 +372,128 @@ def get_room(room_id):
     # GET комнаты, иначе любой участник смог бы увидеть все пары.
     room.pop('admin_code', None)
     return room
+
+
+def finish_room(room_id):
+    """Завершает игру в комнате: фиксирует время окончания (finished_at).
+
+    Бросает RoomNotFoundError если комнаты нет,
+    RoomAlreadyFinishedError если игра уже завершена (время не переписываем:
+    первая фиксация — исторически верная).
+
+    Возвращает обновлённую комнату (без admin_code)."""
+    with db_cursor() as cursor:
+        cursor.execute('SELECT id, finished_at FROM rooms WHERE id = ?', (room_id,))
+        room = cursor.fetchone()
+        if room is None:
+            raise RoomNotFoundError(f"Комната {room_id} не найдена")
+        if room['finished_at'] is not None:
+            raise RoomAlreadyFinishedError("Игра в этой комнате уже завершена")
+
+        # datetime('now') — UTC в формате 'YYYY-MM-DD HH:MM:SS'; формат тот же,
+        # что у created_at, поэтому время игры считается простым вычитанием.
+        cursor.execute(
+            "UPDATE rooms SET finished_at = datetime('now') WHERE id = ?",
+            (room_id,)
+        )
+        cursor.execute('SELECT * FROM rooms WHERE id = ?', (room_id,))
+        updated = cursor.fetchone()
+
+    result = dict(updated)
+    result.pop('admin_code', None)
+    return result
+
+
+def _game_duration_seconds(created_at, finished_at):
+    """Длительность игры в секундах: от создания комнаты до её завершения.
+    Если игра ещё идёт (finished_at пуст) — считаем до текущего момента.
+    Возвращает int или None, если created_at нет/битый (старые базы)."""
+    if not created_at:
+        return None
+    try:
+        start = datetime.strptime(created_at, '%Y-%m-%d %H:%M:%S')
+        if finished_at:
+            end = datetime.strptime(finished_at, '%Y-%m-%d %H:%M:%S')
+        else:
+            # Оба времени хранятся в UTC (datetime('now') в SQLite — UTC),
+            # поэтому «сейчас» тоже берём в UTC, иначе получим сдвиг на часовой пояс.
+            end = datetime.now(timezone.utc).replace(tzinfo=None)
+    except (TypeError, ValueError):
+        return None
+    return max(0, int((end - start).total_seconds()))
+
+
+def get_room_stats(room_id, email=None, user_id=None):
+    """Статистика игры для комнаты: время игры, число участников и
+    «твой подопечный».
+
+    Бросает RoomNotFoundError если комнаты нет,
+    ParticipantNotFoundError если email передан, но такого участника в комнате нет.
+
+    email / user_id — необязательная идентификация того, кто запрашивает
+    статистику: чтобы показать ЕГО подопечного. email имеет приоритет
+    (участник мог зайти без аккаунта), иначе ищем по привязанному user_id.
+    Если идентифицировать не удалось — поле your_ward = None, остальная
+    статистика всё равно отдаётся."""
+    email = email.strip().lower() if isinstance(email, str) and email.strip() else None
+
+    with db_cursor() as cursor:
+        cursor.execute(
+            'SELECT id, title, created_at, finished_at FROM rooms WHERE id = ?',
+            (room_id,)
+        )
+        room = cursor.fetchone()
+        if room is None:
+            raise RoomNotFoundError(f"Комната {room_id} не найдена")
+
+        cursor.execute(
+            'SELECT COUNT(*) FROM participants WHERE room_id = ?', (room_id,)
+        )
+        participants_count = cursor.fetchone()[0]
+
+        # Определяем участника, от чьего имени смотрим «подопечного»
+        participant = None
+        if email is not None:
+            cursor.execute(
+                'SELECT id FROM participants WHERE room_id = ? AND email = ?',
+                (room_id, email)
+            )
+            participant = cursor.fetchone()
+            if participant is None:
+                raise ParticipantNotFoundError("Участник с таким email не найден")
+        elif user_id is not None:
+            cursor.execute(
+                'SELECT id FROM participants WHERE room_id = ? AND user_id = ? '
+                'ORDER BY id LIMIT 1',
+                (room_id, user_id)
+            )
+            participant = cursor.fetchone()
+
+        # «Твой подопечный» — только если жеребьёвка уже проведена
+        your_ward = None
+        if participant is not None:
+            cursor.execute(
+                'SELECT receiver.name AS name, receiver.wish AS wish '
+                'FROM assignments AS a '
+                'JOIN participants AS receiver ON receiver.id = a.receiver_id '
+                'WHERE a.room_id = ? AND a.giver_id = ?',
+                (room_id, participant['id'])
+            )
+            ward = cursor.fetchone()
+            if ward is not None:
+                your_ward = {"name": ward['name'], "wish": ward['wish']}
+
+    return {
+        "room_id": room['id'],
+        "title": room['title'],
+        "created_at": room['created_at'],
+        "finished_at": room['finished_at'],
+        "is_finished": room['finished_at'] is not None,
+        "game_duration_seconds": _game_duration_seconds(
+            room['created_at'], room['finished_at']),
+        "participants_count": participants_count,
+        "your_ward": your_ward,
+    }
 
 
 # ---------- Участники ----------
