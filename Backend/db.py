@@ -249,10 +249,21 @@ def init_db():
             title TEXT NOT NULL,            -- название желанного подарка
             description TEXT,
             url TEXT,                       -- ссылка на товар (необязательно)
+            price REAL,                     -- стоимость подарка (необязательно)
+            rating INTEGER,                 -- степень желанности 1..5 (необязательно)
             created_at TEXT DEFAULT (datetime('now')),
             FOREIGN KEY (user_id) REFERENCES users (id)
         )
     ''')
+
+    # Миграция для баз, созданных до появления price/rating у подарка:
+    # CREATE TABLE IF NOT EXISTS не добавляет новые колонки к старой таблице.
+    cursor.execute('PRAGMA table_info(wishlists)')
+    wishlist_columns = {row['name'] for row in cursor.fetchall()}
+    if 'price' not in wishlist_columns:
+        cursor.execute('ALTER TABLE wishlists ADD COLUMN price REAL')
+    if 'rating' not in wishlist_columns:
+        cursor.execute('ALTER TABLE wishlists ADD COLUMN rating INTEGER')
 
     conn.commit()
     conn.close()
@@ -981,7 +992,33 @@ def update_user_profile(user_id, name=None, password=None):
 
 # ---------- Вишлист ----------
 
-def add_wishlist_item(user_id, title, description=None, url=None):
+def _validate_wishlist_price(price):
+    """Стоимость подарка: необязательное неотрицательное число.
+    Возвращает float или None. bool отсекаем отдельно (в Python bool — число)."""
+    if price is None or price == '':
+        return None
+    if isinstance(price, bool) or not isinstance(price, (int, float)):
+        raise ValueError("Стоимость должна быть числом")
+    price = float(price)
+    if price < 0:
+        raise ValueError("Стоимость не может быть отрицательной")
+    return price
+
+
+def _validate_wishlist_rating(rating):
+    """Степень желанности: необязательное целое от 1 до 5.
+    Возвращает int или None. bool отсекаем отдельно (в Python bool — число)."""
+    if rating is None or rating == '':
+        return None
+    if isinstance(rating, bool) or not isinstance(rating, int):
+        raise ValueError("Желательность должна быть целым числом от 1 до 5")
+    if not 1 <= rating <= 5:
+        raise ValueError("Желательность должна быть от 1 до 5")
+    return rating
+
+
+def add_wishlist_item(user_id, title, description=None, url=None,
+                      price=None, rating=None):
     """Добавляет подарок в вишлист пользователя.
     Бросает ValueError при невалидных данных,
     UserNotFoundError если пользователя нет."""
@@ -999,19 +1036,24 @@ def add_wishlist_item(user_id, title, description=None, url=None):
     url = url.strip() if isinstance(url, str) else None
     url = url or None
 
+    price = _validate_wishlist_price(price)
+    rating = _validate_wishlist_rating(rating)
+
     with db_cursor() as cursor:
         cursor.execute('SELECT id FROM users WHERE id = ?', (user_id,))
         if cursor.fetchone() is None:
             raise UserNotFoundError(f"Пользователь {user_id} не найден")
 
         cursor.execute(
-            'INSERT INTO wishlists (user_id, title, description, url) VALUES (?, ?, ?, ?)',
-            (user_id, title, description, url)
+            'INSERT INTO wishlists (user_id, title, description, url, price, rating) '
+            'VALUES (?, ?, ?, ?, ?, ?)',
+            (user_id, title, description, url, price, rating)
         )
         new_id = cursor.lastrowid
 
     return {"id": new_id, "user_id": user_id, "title": title,
-            "description": description, "url": url}
+            "description": description, "url": url,
+            "price": price, "rating": rating}
 
 
 def get_wishlist(user_id):
@@ -1023,12 +1065,80 @@ def get_wishlist(user_id):
             raise UserNotFoundError(f"Пользователь {user_id} не найден")
 
         cursor.execute(
-            'SELECT id, user_id, title, description, url, created_at '
+            'SELECT id, user_id, title, description, url, price, rating, created_at '
             'FROM wishlists WHERE user_id = ? ORDER BY id',
             (user_id,)
         )
         rows = cursor.fetchall()
     return [dict(row) for row in rows]
+
+
+def update_wishlist_item(user_id, item_id, title=None, description=None,
+                         url=None, price=None, rating=None):
+    """Редактирует подарок пользователя.
+    Бросает ValueError при невалидных данных,
+    UserNotFoundError если пользователя нет,
+    WishlistItemNotFoundError если подарка нет ИЛИ он принадлежит другому
+    пользователю (чужой подарок редактировать нельзя).
+
+    Переданные поля меняются, непереданные (None) — остаются прежними.
+    title нельзя очистить: если передан пустым — ошибка валидации."""
+    with db_cursor() as cursor:
+        cursor.execute('SELECT id FROM users WHERE id = ?', (user_id,))
+        if cursor.fetchone() is None:
+            raise UserNotFoundError(f"Пользователь {user_id} не найден")
+
+        # Подарок должен существовать и принадлежать этому пользователю
+        cursor.execute(
+            'SELECT id FROM wishlists WHERE id = ? AND user_id = ?',
+            (item_id, user_id)
+        )
+        if cursor.fetchone() is None:
+            raise WishlistItemNotFoundError("Подарок не найден в вашем вишлисте")
+
+        # Валидация только переданных полей (None = «не менять»)
+        if title is not None:
+            if not isinstance(title, str) or not title.strip():
+                raise ValueError("Название подарка обязательно и не может быть пустым")
+            title = title.strip()
+
+        if description is not None:
+            if not isinstance(description, str):
+                raise ValueError("Описание должно быть строкой")
+            description = description.strip() or None
+
+        if url is not None:
+            if not isinstance(url, str):
+                raise ValueError("Ссылка должна быть строкой")
+            url = url.strip() or None
+
+        if price is not None:
+            price = _validate_wishlist_price(price)
+
+        if rating is not None:
+            rating = _validate_wishlist_rating(rating)
+
+        # COALESCE оставляет текущее значение, если новое не передано (None).
+        # Так PUT не затирает поля, которых нет в запросе.
+        cursor.execute(
+            'UPDATE wishlists SET '
+            'title = COALESCE(?, title), '
+            'description = COALESCE(?, description), '
+            'url = COALESCE(?, url), '
+            'price = COALESCE(?, price), '
+            'rating = COALESCE(?, rating) '
+            'WHERE id = ? AND user_id = ?',
+            (title, description, url, price, rating, item_id, user_id)
+        )
+
+        cursor.execute(
+            'SELECT id, user_id, title, description, url, price, rating, created_at '
+            'FROM wishlists WHERE id = ?',
+            (item_id,)
+        )
+        row = cursor.fetchone()
+
+    return dict(row)
 
 
 def delete_wishlist_item(user_id, item_id):

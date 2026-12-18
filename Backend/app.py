@@ -14,6 +14,7 @@ from db import (init_db, create_room, get_room, add_participant,
                 register_user, authenticate_user,
                 get_user_profile, update_user_profile,
                 add_wishlist_item, get_wishlist, delete_wishlist_item,
+                update_wishlist_item,
                 require_room_admin, finish_room, get_room_stats,
                 RoomNotFoundError, DuplicateError, ParticipantNotFoundError,
                 ShuffleNotDoneError, AdminCodeInvalidError,
@@ -295,13 +296,16 @@ def add_wishlist_item_endpoint():
     title = data.get('title')
     description = data.get('description')
     url = data.get('url')
+    price = data.get('price')
+    rating = data.get('rating')
 
     if not isinstance(title, str) or not title.strip():
         return error_response("Название подарка обязательно и не может быть пустым", 400)
 
     try:
         item = add_wishlist_item(user_id, title,
-                                 description=description, url=url)
+                                 description=description, url=url,
+                                 price=price, rating=rating)
         return jsonify({
             "success": True,
             "data": item,
@@ -311,6 +315,42 @@ def add_wishlist_item_endpoint():
         return error_response(str(e), 400)
     except UserNotFoundError:
         return error_response("Пользователь не найден", 404)
+    except Exception:
+        logger.exception("Необработанная ошибка запроса")
+        return error_response("Внутренняя ошибка", 500)
+
+
+@app.route('/api/wishlist/<int:item_id>', methods=['PUT'])
+def update_wishlist_item_endpoint(item_id):
+    """Редактировать подарок из своего вишлиста по id.
+    Тело: {'title'?, 'description'?, 'url'?, 'price'?, 'rating'?} —
+    все поля необязательны, переданные обновляются, остальные не меняются."""
+    user_id, denied = require_user()
+    if denied is not None:
+        return denied
+
+    data = json_body()
+    title = data.get('title')
+    description = data.get('description')
+    url = data.get('url')
+    price = data.get('price')
+    rating = data.get('rating')
+
+    try:
+        item = update_wishlist_item(user_id, item_id, title=title,
+                                    description=description, url=url,
+                                    price=price, rating=rating)
+        return jsonify({
+            "success": True,
+            "data": item,
+            "message": "Подарок обновлён"
+        })
+    except ValueError as e:              # невалидные данные -> 400
+        return error_response(str(e), 400)
+    except UserNotFoundError:
+        return error_response("Пользователь не найден", 404)
+    except WishlistItemNotFoundError:    # нет подарка или он чужой -> 404
+        return error_response("Подарок не найден в вашем вишлисте", 404)
     except Exception:
         logger.exception("Необработанная ошибка запроса")
         return error_response("Внутренняя ошибка", 500)
