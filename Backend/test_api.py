@@ -327,7 +327,10 @@ def run_tests():
                             'Получение списка участников', expected=200))
         assert data['success'] is True
         assert len(data['data']) >= 1
-        assert data['data'][0]['name'] == 'Alice'
+        # Организатор автоматически становится участником (первым),
+        # затем добавляется Alice — проверяем, что Alice в списке есть
+        names = [p['name'] for p in data['data']]
+        assert 'Alice' in names, f'Alice должна быть в списке: {names}'
         assert 'email' not in data['data'][0], \
             'Email участников не должен отдаваться публично'
         assert 'wish' not in data['data'][0], \
@@ -343,9 +346,14 @@ def run_tests():
         test_get_participants_room_not_found)
 
     def test_get_participants_empty():
-        empty = json_of(http('POST', '/api/rooms', 'Подготовка: пустая комната',
+        empty = json_of(http('POST', '/api/rooms', 'Подготовка: комната без участников',
                              params={'title': 'Empty Room'}, headers=auth,
                              expected=201))['data']
+        # Организатор автоматически становится первым участником комнаты.
+        # «Пустой» комнату можно сделать, если организатор покинет её.
+        http('POST', f"/api/rooms/{empty['id']}/leave",
+             'Подготовка: организатор покидает пустую комнату',
+             headers=auth, expected=200)
         data = json_of(http('GET', f"/api/rooms/{empty['id']}/users",
                             'Список участников пустой комнаты', expected=200))
         assert data['data'] == [], f'Ожидался пустой список, получено: {data["data"]}'
@@ -372,8 +380,8 @@ def run_tests():
         data = json_of(http('POST', f'/api/rooms/{org_room_id}/shuffle',
                             'Подготовка: жеребьёвка комнаты организатора',
                             headers=auth, expected=200))
-        assert data['notifications_sent'] == 3, \
-            'После жеребьёвки письма должны уйти всем 3 участникам'
+        assert data['notifications_sent'] == 4, \
+            'После жеребьёвки письма должны уйти всем 4 участникам (организатор + 3)'
         data = json_of(http('POST', f'/api/rooms/{org_room_id}/results',
                             'Результаты без галочки',
                             params={'admin_code': org_admin_code}, expected=403))
@@ -406,9 +414,10 @@ def run_tests():
                             'Результаты при поставленной галочке',
                             params={'admin_code': org_admin_code}, expected=200))
         pairs = data['data']
-        assert len(pairs) == 3, f'Ожидалось 3 пары, получено: {len(pairs)}'
+        assert len(pairs) == 4, f'Ожидалось 4 пары, получено: {len(pairs)}'
         givers = {p['giver'] for p in pairs}
-        assert givers == {'Ann', 'Ben', 'Cid'}
+        assert {'Ann', 'Ben', 'Cid'} <= givers, \
+            'Все добавленные участники должны быть среди дарителей'
         assert all(p['giver'] != p['receiver'] for p in pairs), \
             'Никто не должен дарить сам себе'
 
@@ -432,8 +441,8 @@ def run_tests():
         data = json_of(http('GET', f'/api/rooms/{org_room_id}/stats?email=ann@test.com',
                             'Статистика комнаты до завершения', expected=200))
         stats = data['data']
-        assert stats['participants_count'] == 3, \
-            f'Ожидалось 3 участника, получено: {stats["participants_count"]}'
+        assert stats['participants_count'] == 4, \
+            f'Ожидалось 4 участника, получено: {stats["participants_count"]}'
         assert stats['is_finished'] is False, 'Игра ещё не завершена'
         assert stats['finished_at'] is None
         assert stats['created_at'], 'created_at должен быть заполнен'
@@ -446,7 +455,7 @@ def run_tests():
         data = json_of(http('GET', f'/api/rooms/{org_room_id}/stats',
                             'Статистика комнаты без идентификации', expected=200))
         stats = data['data']
-        assert stats['participants_count'] == 3
+        assert stats['participants_count'] == 4
         assert stats['your_ward'] is None, \
             'Без email/JWT подопечного не показываем'
 
@@ -535,7 +544,7 @@ def run_tests():
         assert any(r['id'] == org_room_id for r in rooms), \
             'Комната организатора должна быть в списке'
         room = next(r for r in rooms if r['id'] == org_room_id)
-        assert room['participants_count'] == 3
+        assert room['participants_count'] == 4
         assert 'admin_code' not in room, \
             'Секрет организатора не должен попадать в список'
 
@@ -547,8 +556,8 @@ def run_tests():
                             'Пары комнаты для супер-админа',
                             headers=auth, expected=200))
         pairs = data['data']
-        assert len(pairs) == 3, f'Ожидалось 3 пары, получено: {len(pairs)}'
-        assert {p['giver'] for p in pairs} == {'Ann', 'Ben', 'Cid'}
+        assert len(pairs) == 4, f'Ожидалось 4 пары, получено: {len(pairs)}'
+        assert {'Ann', 'Ben', 'Cid'} <= {p['giver'] for p in pairs}
         assert all(p['receiver'] for p in pairs), \
             'После жеребьёвки у каждого есть подопечный'
 

@@ -80,6 +80,12 @@ class RoomAlreadyFinishedError(Exception):
     pass
 
 
+class CannotLeaveRoomError(Exception):
+    """Бизнес-ситуация: нельзя покинуть комнату (жеребьёвка уже проведена,
+    пары зафиксированы — уход участника сломал бы круг подарков)."""
+    pass
+
+
 # ---------- Контекстный менеджер с откатом транзакций ----------
 # Бизнес-смысл: данные в базе всегда должны быть в «честном» состоянии.
 # Если операция не выполнена целиком — ничего не должно измениться.
@@ -407,6 +413,15 @@ def finish_room(room_id):
             "UPDATE rooms SET finished_at = datetime('now') WHERE id = ?",
             (room_id,)
         )
+
+        # Игра завершена — привязки аккаунтов к ней больше не должно быть.
+        # Отвязываем участников (user_id = NULL), сами данные игры (имена,
+        # пары, история) сохраняем. Так аккаунт «освобождается» от игры.
+        cursor.execute(
+            'UPDATE participants SET user_id = NULL WHERE room_id = ?',
+            (room_id,)
+        )
+
         cursor.execute('SELECT * FROM rooms WHERE id = ?', (room_id,))
         updated = cursor.fetchone()
 
@@ -541,6 +556,16 @@ def add_participant(room_id, name, email, wish, user_id=None):
         if cursor.fetchone() is None:
             raise RoomNotFoundError(f"Комната {room_id} не найдена")
 
+        # Игра привязана только к тому, кто в неё вступил: один аккаунт —
+        # одно участие в комнате. Иначе аккаунт мог бы «размножиться» в игре.
+        if user_id is not None:
+            cursor.execute(
+                'SELECT id FROM participants WHERE room_id = ? AND user_id = ?',
+                (room_id, user_id)
+            )
+            if cursor.fetchone() is not None:
+                raise DuplicateError("Вы уже участвуете в этой комнате")
+
         # UNIQUE (room_id, email) в базе ловит дубликат, даже если два запроса
         # пришли одновременно (защита от race condition — без предварительного SELECT).
         # Бизнес-смысл: один человек не может зайти в одну игру дважды
@@ -578,6 +603,75 @@ def get_participants(room_id):
         )
         rows = cursor.fetchall()
     return [dict(row) for row in rows]
+
+
+def leave_room(room_id, user_id):
+    """Участник покидает комнату: его запись удаляется из игры, а значит
+    привязка аккаунта к этой игре исчезает.
+
+    Бросает RoomNotFoundError если комнаты нет,
+    ParticipantNotFoundError если аккаунт не участвует в этой комнате,
+    CannotLeaveRoomError если жеребьёвка уже проведена (пары зафиксированы —
+    уход участника сломал бы круг подарков).
+
+    Возвращает id покинутого участника."""
+    with db_cursor() as cursor:
+        cursor.execute('SELECT id FROM rooms WHERE id = ?', (room_id,))
+        if cursor.fetchone() is None:
+            raise RoomNotFoundError(f"Комната {room_id} не найдена")
+
+        # Ищем участие ИМЕННО этого аккаунта в этой комнате
+        cursor.execute(
+            'SELECT id FROM participants WHERE room_id = ? AND user_id = ?',
+            (room_id, user_id)
+        )
+        participant = cursor.fetchone()
+        if participant is None:
+            raise ParticipantNotFoundError("Вы не участвуете в этой комнате")
+
+        # После жеребьёвки пары уже распределены — уходить нельзя
+        cursor.execute(
+            'SELECT COUNT(*) FROM assignments WHERE room_id = ?', (room_id,)
+        )
+        if cursor.fetchone()[0] > 0:
+            raise CannotLeaveRoomError(
+                "Нельзя покинуть комнату: жеребьёвка уже проведена")
+
+        # Удаляем участника — привязка аккаунта к игре исчезает
+        cursor.execute(
+            'DELETE FROM participants WHERE id = ? AND room_id = ?',
+            (participant['id'], room_id)
+        )
+        left_id = participant['id']
+
+    return {"id": left_id, "room_id": room_id, "left": True}
+
+
+def get_my_games(user_id):
+    """Список игр (комнат), в которые вступил этот аккаунт.
+
+    Игра привязана к аккаунту только пока он в ней участвует: после ухода
+    или завершения игры привязка снимается, и комната пропадает из списка.
+    Возвращает комнаты с числом участников, новые — первыми."""
+    with db_cursor() as cursor:
+        cursor.execute('''
+            SELECT r.id, r.title, r.room_code, r.budget, r.event_date,
+                   r.rules, r.created_at, r.finished_at,
+                   (SELECT COUNT(*) FROM participants AS p2
+                     WHERE p2.room_id = r.id) AS participants_count
+            FROM participants AS p
+            JOIN rooms AS r ON r.id = p.room_id
+            WHERE p.user_id = ?
+            ORDER BY r.id DESC
+        ''', (user_id,))
+        rows = cursor.fetchall()
+
+    games = []
+    for row in rows:
+        game = dict(row)
+        game['is_finished'] = game['finished_at'] is not None
+        games.append(game)
+    return games
 
 
 # ---------- Жеребьёвка ----------

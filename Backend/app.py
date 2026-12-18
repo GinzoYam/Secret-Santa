@@ -16,12 +16,13 @@ from db import (init_db, create_room, get_room, add_participant,
                 add_wishlist_item, get_wishlist, delete_wishlist_item,
                 update_wishlist_item,
                 require_room_admin, finish_room, get_room_stats,
+                leave_room, get_my_games,
                 RoomNotFoundError, DuplicateError, ParticipantNotFoundError,
                 ShuffleNotDoneError, AdminCodeInvalidError,
                 ResultsNotAllowedError, UserAlreadyExistsError,
                 InvalidCredentialsError, UserNotFoundError,
                 NotRoomAdminError, WishlistItemNotFoundError,
-                RoomAlreadyFinishedError)
+                RoomAlreadyFinishedError, CannotLeaveRoomError)
 from notifications import notify_participants
 
 app = Flask(__name__)
@@ -404,6 +405,19 @@ def create_room_endpoint():
         # назначить организатором другого пользователя
         room = create_room(title, budget=budget, event_date=event_date,
                            rules=rules, admin_id=user_id)
+
+        # Организатор автоматически становится участником своей игры:
+        # созданная комната сразу привязана к его аккаунту и видна в «Мои игры».
+        # Если добавить не удалось — комнату всё равно возвращаем (создание уже
+        # состоялось), но фиксируем проблему в логе.
+        try:
+            profile = get_user_profile(user_id)
+            # Имя участника: имя профиля, иначе — часть email до «@»
+            name = (profile.get('name') or '').strip() or profile['email'].split('@')[0]
+            add_participant(room['id'], name, profile['email'], None, user_id=user_id)
+        except Exception:
+            logger.exception("Не удалось добавить организатора участником комнаты")
+
         # 201 Created — REST-конвенция: «ресурс успешно создан»
         return jsonify({
             "success": True,
@@ -534,6 +548,50 @@ def add_participant_endpoint(room_id):
         return error_response("Комната не найдена", 404)
     except DuplicateError as e:      # этот email уже участвует в комнате -> 409
         return error_response(str(e), 409)
+    except Exception:
+        logger.exception("Необработанная ошибка запроса")
+        return error_response("Внутренняя ошибка", 500)
+
+
+@app.route('/api/rooms/<int:room_id>/leave', methods=['POST'])
+def leave_room_endpoint(room_id):
+    """Выход из игры: участник покидает комнату, его привязка к аккаунту
+    исчезает. Требует JWT (покинуть можно только собственное участие).
+    После жеребьёвки выйти нельзя — пары уже зафиксированы."""
+    user_id, denied = require_user()
+    if denied is not None:
+        return denied
+
+    try:
+        result = leave_room(room_id, user_id)
+        return jsonify({
+            "success": True,
+            "data": result,
+            "message": "Вы покинули игру"
+        })
+    except RoomNotFoundError:
+        return error_response("Комната не найдена", 404)
+    except ParticipantNotFoundError:
+        return error_response("Вы не участвуете в этой комнате", 404)
+    except CannotLeaveRoomError as e:    # жеребьёвка уже проведена -> 409
+        return error_response(str(e), 409)
+    except Exception:
+        logger.exception("Необработанная ошибка запроса")
+        return error_response("Внутренняя ошибка", 500)
+
+
+@app.route('/api/my-games', methods=['GET'])
+def my_games_endpoint():
+    """Список игр, в которые вступил текущий аккаунт.
+    Требует JWT. После ухода или завершения игры привязка снимается,
+    и комната пропадает из списка."""
+    user_id, denied = require_user()
+    if denied is not None:
+        return denied
+
+    try:
+        games = get_my_games(user_id)
+        return jsonify({"success": True, "data": games})
     except Exception:
         logger.exception("Необработанная ошибка запроса")
         return error_response("Внутренняя ошибка", 500)
