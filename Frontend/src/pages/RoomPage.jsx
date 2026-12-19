@@ -297,6 +297,22 @@ function RoomPage() {
           <div className="room-info-text">
             <h2>{roomInfo ? roomInfo.title : 'Название комнаты'}</h2>
             
+            {roomInfo && roomInfo.room_code && (
+  <div className="room-code-block">
+    <span className="room-code-label">Код комнаты:</span>
+    <span className="room-code-value">{roomInfo.room_code}</span>
+    <button 
+      className="room-code-copy" 
+      onClick={() => {
+        navigator.clipboard.writeText(roomInfo.room_code);
+        alert('Код скопирован!');
+      }}
+    >
+      Скопировать
+    </button>
+  </div>
+)}
+
             {roomInfo ? (
               <>
                 <p><b>Организатор:</b> Имя пользователя</p>
