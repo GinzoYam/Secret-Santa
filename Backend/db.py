@@ -405,6 +405,28 @@ def get_room(room_id):
     return room
 
 
+def get_room_by_code(room_code):
+    """Находит комнату по публичному коду (room_code) и возвращает её так же,
+    как get_room (без admin_code, с флагами is_finished / shuffle_done).
+
+    Бизнес-смысл: код комнаты организатор раздаёт участникам, чтобы они могли
+    присоединиться, не зная числового id. Бросает RoomNotFoundError, если кода
+    нет. Код нормализуем: без пробелов и в верхнем регистре (room_code хранится
+    заглавными)."""
+    if not isinstance(room_code, str) or not room_code.strip():
+        raise RoomNotFoundError("Комната с таким кодом не найдена")
+    code = room_code.strip().upper()
+
+    with db_cursor() as cursor:
+        cursor.execute('SELECT id FROM rooms WHERE room_code = ?', (code,))
+        row = cursor.fetchone()
+    if row is None:
+        raise RoomNotFoundError(f"Комната с кодом {code} не найдена")
+
+    # Переиспользуем get_room: он сам скрывает admin_code и добавляет флаги
+    return get_room(row['id'])
+
+
 def finish_room(room_id):
     """Завершает игру в комнате: фиксирует время окончания (finished_at).
 

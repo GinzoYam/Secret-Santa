@@ -7,7 +7,7 @@ import jwt
 from flask import Flask, jsonify, request
 from flask_cors import CORS
 
-from db import (init_db, create_room, get_room, add_participant,
+from db import (init_db, create_room, get_room, get_room_by_code, add_participant,
                 get_participants, perform_shuffle, get_assignment_result,
                 set_show_results, get_room_results,
                 get_all_rooms, get_all_results,
@@ -446,6 +446,25 @@ def get_room_endpoint(room_id):
         return jsonify({"success": True, "data": room})
     except RoomNotFoundError:    # 404, а не 500 — это ожидаемая ситуация,
         return error_response("Комната не найдена", 404)   # а не поломка сервера
+    except Exception:
+        logger.exception("Необработанная ошибка запроса")
+        return error_response("Внутренняя ошибка", 500)
+
+
+@app.route('/api/rooms/by-code/<room_code>', methods=['GET'])
+def get_room_by_code_endpoint(room_code):
+    """Поиск комнаты по публичному коду (room_code) — чтобы участник мог войти
+    в игру, зная только код, который дал организатор. Публичный эндпоинт:
+    авторизация не нужна. admin_code не отдаётся (см. get_room)."""
+    # Код комнаты — буквы/цифры, обычно 6 символов. Явный мусор отсекаем до базы.
+    if not isinstance(room_code, str) or not room_code.strip() or len(room_code) > 32:
+        return error_response("Некорректный код комнаты", 400)
+
+    try:
+        room = get_room_by_code(room_code)
+        return jsonify({"success": True, "data": room})
+    except RoomNotFoundError:
+        return error_response("Комната с таким кодом не найдена", 404)
     except Exception:
         logger.exception("Необработанная ошибка запроса")
         return error_response("Внутренняя ошибка", 500)

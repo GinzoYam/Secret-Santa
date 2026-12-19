@@ -268,6 +268,37 @@ def run_tests():
 
     run('Получение несуществующей комнаты даёт 404', test_get_room_not_found)
 
+    # ── GET /api/rooms/by-code/<code> ──
+
+    def test_get_room_by_code():
+        data = json_of(http('GET', f'/api/rooms/by-code/{room_code}',
+                            'Поиск комнаты по коду', expected=200))
+        assert data['data']['id'] == room_id, 'Код должен вести к нужной комнате'
+        assert 'admin_code' not in data['data'], \
+            'Секрет организатора не должен утекать при поиске по коду'
+        assert 'is_finished' in data['data'] and 'shuffle_done' in data['data']
+
+    run('Поиск комнаты по коду', test_get_room_by_code)
+
+    def test_get_room_by_code_case_insensitive():
+        data = json_of(http('GET', f'/api/rooms/by-code/{room_code.lower()}',
+                            'Поиск по коду в нижнем регистре', expected=200))
+        assert data['data']['id'] == room_id
+
+    run('Код не зависит от регистра', test_get_room_by_code_case_insensitive)
+
+    def test_get_room_by_code_not_found():
+        http('GET', '/api/rooms/by-code/ZZZZZZ',
+             'Поиск по несуществующему коду', expected=404)
+
+    run('Несуществующий код даёт 404', test_get_room_by_code_not_found)
+
+    def test_get_room_by_code_empty():
+        http('GET', '/api/rooms/by-code/%20',
+             'Поиск по пустому коду', expected=400)
+
+    run('Пустой код даёт 400', test_get_room_by_code_empty)
+
     # ── POST /api/rooms/<id>/users ──
 
     def test_add_participant_success():
