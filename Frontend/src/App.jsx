@@ -7,6 +7,7 @@ import ProfilePage from './pages/ProfilePage';
 import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage'; // <-- Импорт
 import ProtectedRoute from './components/ProtectedRoute';
+import RoomJoinPage from './pages/RoomJoinPage';
 
 function App() {
   return (
@@ -25,6 +26,7 @@ function App() {
 
           <Route path="/room/:id" element={<RoomPage />} />
           <Route path="/superadmin" element={<SuperAdmin />} />
+          <Route path="/room/join" element={<RoomJoinPage />} />
         </Routes>
       </main>
     </div>
