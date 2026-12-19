@@ -1,9 +1,7 @@
 const BASE_URL = 'http://localhost:5000/api';
 
-// Вспомогательная функция для получения токена
 const getToken = () => localStorage.getItem('token');
 
-// Универсальная функция запроса
 async function request(endpoint, options = {}) {
   const token = getToken();
   const headers = {
@@ -11,7 +9,6 @@ async function request(endpoint, options = {}) {
     ...options.headers,
   };
 
-  // Если токен есть — добавляем его в заголовок
   if (token) {
     headers['Authorization'] = `Bearer ${token}`;
   }
@@ -24,7 +21,6 @@ async function request(endpoint, options = {}) {
   const data = await response.json();
 
   if (!response.ok) {
-    // Если сервер вернул ошибку, пробрасываем её дальше
     throw new Error(data.error || 'Ошибка запроса');
   }
 
@@ -47,11 +43,10 @@ export const updateProfile = (name) =>
 export const getWishlist = () => request('/wishlist');
 export const addWishlistItem = (item) =>
   request('/wishlist', { method: 'POST', body: JSON.stringify(item) });
-export const deleteWishlistItem = (id) =>
-  request(`/wishlist/${id}`, { method: 'DELETE' });
 export const updateWishlistItem = (id, item) =>
   request(`/wishlist/${id}`, { method: 'PUT', body: JSON.stringify(item) });
-
+export const deleteWishlistItem = (id) =>
+  request(`/wishlist/${id}`, { method: 'DELETE' });
 
 // --- Комнаты ---
 export const createRoom = (roomData) =>
@@ -71,3 +66,8 @@ export const updateShowResults = (id, adminCode, showResults) =>
     method: 'PUT',
     body: JSON.stringify({ admin_code: adminCode, show_results: showResults }),
   });
+
+// --- НОВЫЕ ФУНКЦИИ ---
+export const getMyGames = () => request('/my-games');
+export const leaveRoom = (id) => request(`/rooms/${id}/leave`, { method: 'POST' });
+export const finishRoom = (id) => request(`/rooms/${id}/finish`, { method: 'POST' });
