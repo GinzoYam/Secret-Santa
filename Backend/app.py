@@ -517,8 +517,11 @@ def get_room_stats_endpoint(room_id):
 @app.route('/api/rooms/<int:room_id>/users', methods=['POST'])
 def add_participant_endpoint(room_id):
     """Регистрация участника в комнате — аналог формы «Присоединиться».
-    Если пользователь авторизован, участник автоматически привязывается
-    к его аккаунту (user_id из токена)."""
+
+    Привязка к аккаунту происходит ТОЛЬКО если человек вступает сам: email
+    в форме совпадает с email залогиненного пользователя. Если организатор
+    добавляет другого человека, участие создаётся без привязки — иначе чужой
+    аккаунт «прилип» бы к добавленной записи."""
     # Авторизация необязательна: участник может присоединиться и без аккаунта.
     # current_user_id() вернёт None, если токена нет или он невалиден.
     user_id = current_user_id()
@@ -535,8 +538,19 @@ def add_participant_endpoint(room_id):
     if not isinstance(email, str) or '@' not in email or '.' not in email.split('@', 1)[1]:
         return error_response("Укажите корректный email", 400)
 
+    # Привязываем к аккаунту, только если вступающий — это сам залогиненный
+    # пользователь (email формы = email его аккаунта). Иначе — без привязки.
+    bind_user_id = None
+    if user_id is not None:
+        try:
+            profile = get_user_profile(user_id)
+            if profile['email'].strip().lower() == email.strip().lower():
+                bind_user_id = user_id
+        except UserNotFoundError:
+            bind_user_id = None
+
     try:
-        participant = add_participant(room_id, name, email, wish, user_id=user_id)
+        participant = add_participant(room_id, name, email, wish, user_id=bind_user_id)
         return jsonify({
             "success": True,
             "data": participant,
