@@ -66,6 +66,8 @@ export const updateShowResults = (id, adminCode, showResults) =>
     method: 'PUT',
     body: JSON.stringify({ admin_code: adminCode, show_results: showResults }),
   });
+export const getRoomByCode = (code) =>
+  request(`/rooms/by-code/${encodeURIComponent(code.trim().toUpperCase())}`);
 
 // --- НОВЫЕ ФУНКЦИИ ---
 export const getMyGames = () => request('/my-games');
