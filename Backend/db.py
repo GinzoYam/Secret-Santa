@@ -377,17 +377,31 @@ def require_room_admin(room_id, user_id):
 
 
 def get_room(room_id):
-    """Возвращает комнату по id или бросает RoomNotFoundError."""
+    """Возвращает комнату по id или бросает RoomNotFoundError.
+
+    Дополнительно отдаёт производные флаги для интерфейса:
+      is_finished  — игра завершена (finished_at выставлен);
+      shuffle_done — жеребьёвка проведена (есть хотя бы одна пара).
+    Без них фронт после перезагрузки страницы не знает статус игры и
+    показывал «Ожидание жеребьёвки» даже у завершённой комнаты."""
     with db_cursor() as cursor:
         cursor.execute('SELECT * FROM rooms WHERE id = ?', (room_id,))
         row = cursor.fetchone()
-    if row is None:
-        raise RoomNotFoundError(f"Комната {room_id} не найдена")
+        if row is None:
+            raise RoomNotFoundError(f"Комната {room_id} не найдена")
+
+        # Жеребьёвка проведена, если для комнаты есть хотя бы одна пара
+        cursor.execute(
+            'SELECT COUNT(*) FROM assignments WHERE room_id = ?', (room_id,)
+        )
+        shuffle_done = cursor.fetchone()[0] > 0
 
     room = dict(row)
     # admin_code — секрет организатора. Он не должен утекать через публичный
     # GET комнаты, иначе любой участник смог бы увидеть все пары.
     room.pop('admin_code', None)
+    room['is_finished'] = room['finished_at'] is not None
+    room['shuffle_done'] = shuffle_done
     return room
 
 
@@ -414,13 +428,9 @@ def finish_room(room_id):
             (room_id,)
         )
 
-        # Игра завершена — привязки аккаунтов к ней больше не должно быть.
-        # Отвязываем участников (user_id = NULL), сами данные игры (имена,
-        # пары, история) сохраняем. Так аккаунт «освобождается» от игры.
-        cursor.execute(
-            'UPDATE participants SET user_id = NULL WHERE room_id = ?',
-            (room_id,)
-        )
+        # Привязки аккаунтов СОХРАНЯЕМ: завершённая игра должна остаться
+        # в списке «Мои игры» у участников (со статусом «завершённая»),
+        # а не исчезать из профиля.
 
         cursor.execute('SELECT * FROM rooms WHERE id = ?', (room_id,))
         updated = cursor.fetchone()
