@@ -62,16 +62,7 @@ function HomePage() {
         rules: rules || null,
       });
 
-      const myGames = JSON.parse(localStorage.getItem('my_games') || '[]');
-      myGames.push({
-        id: result.data.id,
-        title: title,
-        date: eventDate || 'Не указана',
-        budget: budget || 'Не указан',
-        status: 'active',
-      });
-      localStorage.setItem('my_games', JSON.stringify(myGames));
-
+      // Сохраняем только admin_code (для панели администратора)
       localStorage.setItem(`room_${result.data.id}_admin_code`, result.data.admin_code);
       navigate(`/room/${result.data.id}`);
     } catch (error) {

@@ -52,9 +52,6 @@ function ProfilePage() {
       return;
     }
 
-    const savedGames = JSON.parse(localStorage.getItem('my_games') || '[]');
-    setMyGames(savedGames);
-
     const fetchData = async () => {
       try {
         const profileData = await api.getProfile();
@@ -62,6 +59,10 @@ function ProfilePage() {
 
         const wishData = await api.getWishlist();
         setWishlist(wishData.data);
+
+        // НОВОЕ: получаем игры с бэкенда
+        const gamesData = await api.getMyGames();
+        setMyGames(gamesData.data || []);
       } catch (err) {
         console.error(err);
       } finally {
@@ -102,7 +103,6 @@ function ProfilePage() {
 
     try {
       if (editingItem) {
-        // Используем новую функцию из api.js
         const result = await api.updateWishlistItem(editingItem.id, payload);
         setWishlist(wishlist.map(item => item.id === editingItem.id ? result.data : item));
         setIsModalOpen(false);
@@ -113,7 +113,6 @@ function ProfilePage() {
       }
     } catch (err) {
       console.error(err);
-      alert('Ошибка сохранения: ' + err.message);
     }
   };
 
@@ -133,9 +132,12 @@ function ProfilePage() {
     navigate('/');
   };
 
+  // Фильтрация игр по is_finished
   const filteredGames = myGames.filter(game => {
     if (filterStatus === 'all') return true;
-    return game.status === filterStatus;
+    if (filterStatus === 'active') return !game.is_finished;
+    if (filterStatus === 'finished') return game.is_finished;
+    return true;
   });
 
   if (loading) return <div className="profile-loading">Загрузка...</div>;
@@ -184,22 +186,20 @@ function ProfilePage() {
             <p className="empty-games">У вас пока нет игр. Создайте первую!</p>
           ) : (
             <div className="games-grid">
-                            {filteredGames.map(game => (
+              {filteredGames.map(game => (
                 <div className="game-card" key={game.id}>
                   <div className="game-card-top">
                     <h4>Название комнаты: {game.title}</h4>
-                    <span className={`status-badge ${game.status}`}>
-                      {game.status === 'active' ? '● Активная игра' : '✕ Завершённая игра'}
+                    <span className={`status-badge ${game.is_finished ? 'finished' : 'active'}`}>
+                      {game.is_finished ? '✕ Завершённая игра' : '● Активная игра'}
                     </span>
                   </div>
                   <div className="game-card-info">
-                    <p>Участников: {game.participants || 0}</p>
+                    <p>Участников: {game.participants_count || 0}</p>
                     <p>Бюджет: {game.budget}</p>
-                    <p>Дата: {game.date}</p>
-                    <p>Мой партнёр: {game.partner || '-'}</p>
+                    <p>Дата: {game.event_date}</p>
                   </div>
-                  {/* Кнопка "Вернуться к игре" только для активных игр */}
-                  {game.status === 'active' && (
+                  {!game.is_finished && (
                     <button 
                       className="return-to-game-btn"
                       onClick={() => navigate(`/room/${game.id}`)}

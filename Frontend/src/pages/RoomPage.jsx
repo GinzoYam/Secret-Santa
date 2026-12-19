@@ -1,4 +1,4 @@
-import { useParams, Link } from 'react-router-dom';
+import { useParams, Link, useNavigate } from 'react-router-dom';
 import { useState, useEffect, useMemo } from 'react';
 import * as api from '../api';
 import './RoomPage.css';
@@ -37,6 +37,7 @@ const Snowflake = ({ style, char }) => {
 
 function RoomPage() {
   const { id } = useParams();
+  const navigate = useNavigate();
 
   const snowflakes = useMemo(() => {
     const symbols = ['❅', '❆', '★', '🍬', '🍭', '🎄', '🎁', '🔔', '❄️'];
@@ -80,6 +81,7 @@ function RoomPage() {
   const [error, setError] = useState('');
 
   const [roomInfo, setRoomInfo] = useState(null);
+  const [isFinished, setIsFinished] = useState(false);
 
   const [activeTab, setActiveTab] = useState('players');
 
@@ -96,6 +98,12 @@ function RoomPage() {
   const [adminResults, setAdminResults] = useState([]);
   const [adminResultsLoading, setAdminResultsLoading] = useState(false);
   const [adminResultsError, setAdminResultsError] = useState('');
+
+  const [leaveLoading, setLeaveLoading] = useState(false);
+  const [finishLoading, setFinishLoading] = useState(false);
+  const [actionError, setActionError] = useState('');
+
+  const token = localStorage.getItem('token');
 
   const getParticipants = async () => {
     setLoading(true);
@@ -114,11 +122,23 @@ function RoomPage() {
     getParticipants();
   }, [id]);
 
+  // Загружаем информацию о комнате (включая is_finished)
   useEffect(() => {
     const fetchRoomInfo = async () => {
       try {
         const result = await api.getRoom(id);
         setRoomInfo(result.data);
+        // is_finished приходит с бэкенда
+        if (result.data.is_finished) {
+          setIsFinished(true);
+        }
+        // Если жеребьёвка уже проведена (по флагу shuffle_done, если он есть)
+        if (result.data.shuffle_done) {
+          setShuffleDone(true);
+        }
+        if (result.data.show_results) {
+          setShowResults(true);
+        }
       } catch (error) {
         console.error('Ошибка загрузки информации о комнате:', error);
       }
@@ -203,6 +223,42 @@ function RoomPage() {
     }
   };
 
+  const handleLeaveRoom = async () => {
+    if (!window.confirm('Покинуть игру?')) return;
+    setLeaveLoading(true);
+    setActionError('');
+    try {
+      await api.leaveRoom(id);
+      navigate('/profile');
+    } catch (error) {
+      setActionError(error.message || 'Ошибка при выходе из игры');
+    } finally {
+      setLeaveLoading(false);
+    }
+  };
+
+  const handleFinishRoom = async () => {
+    if (!window.confirm('Завершить игру?')) return;
+    setFinishLoading(true);
+    setActionError('');
+    try {
+      await api.finishRoom(id);
+      setIsFinished(true);
+    } catch (error) {
+      setActionError(error.message || 'Ошибка при завершении игры');
+    } finally {
+      setFinishLoading(false);
+    }
+  };
+
+  // Статус для бейджа: приоритет у "завершено"
+  const statusClass = isFinished || shuffleDone ? 'status-completed' : '';
+  const statusText = isFinished
+    ? '✓ Игра завершена'
+    : shuffleDone
+    ? '✓ Жеребьёвка проведена'
+    : 'Ожидание жеребьёвки';
+
   return (
     <div className="room-page">
       
@@ -225,7 +281,7 @@ function RoomPage() {
         <div className="snowdrift snow-front snow-center"></div>
       </div>
 
-              <header className="room-header">
+      <header className="room-header">
         <img src="/logo.png" alt="Логотип" className="room-logo" />
         <Link to="/profile" className="room-account">
           <span>{localStorage.getItem('user_name')?.charAt(0).toUpperCase() || 'Б'}</span>
@@ -253,16 +309,31 @@ function RoomPage() {
             )}
           </div>
 
-          <div className={`status-badge ${shuffleDone ? 'status-completed' : ''}`}>
-            {shuffleDone ? (
-              <>✓ Жеребьёвка проведена</>
-            ) : (
-              <>
-                <ClockIcon />
-                Ожидание жеребьёвки
-              </>
-            )}
+          <div className={`status-badge ${statusClass}`}>
+            {statusText}
           </div>
+        </div>
+
+        <div className="room-actions">
+          {token && (
+            <button 
+              className="leave-room-btn" 
+              onClick={handleLeaveRoom} 
+              disabled={leaveLoading}
+            >
+              {leaveLoading ? 'Выход...' : 'Покинуть игру'}
+            </button>
+          )}
+          {adminCode && !isFinished && (
+            <button 
+              className="finish-room-btn" 
+              onClick={handleFinishRoom} 
+              disabled={finishLoading}
+            >
+              {finishLoading ? 'Завершение...' : 'Завершить игру'}
+            </button>
+          )}
+          {actionError && <p className="room-error">{actionError}</p>}
         </div>
 
         <div className="room-tabs">

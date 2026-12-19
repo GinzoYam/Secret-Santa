@@ -853,3 +853,54 @@ html, body {
 .admin-results tr:hover {
   background-color: #f0f0f0;
 }
+
+.room-actions {
+  display: flex;
+  gap: 15px;
+  margin-bottom: 20px;
+  flex-wrap: wrap;
+}
+
+.leave-room-btn,
+.finish-room-btn {
+  padding: 10px 20px;
+  border: none;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: bold;
+  cursor: pointer;
+  transition: background 0.2s;
+}
+
+.leave-room-btn {
+  background-color: #ff4c4c;
+  color: #fff;
+}
+.leave-room-btn:hover {
+  background-color: #e63e3e;
+}
+
+.finish-room-btn {
+  background-color: #1f7a6a;
+  color: #fff;
+}
+.finish-room-btn:hover {
+  background-color: #166052;
+}
+
+.leave-room-btn:disabled,
+.finish-room-btn:disabled {
+  opacity: 0.7;
+  cursor: not-allowed;
+}
+
+/* На мобильных кнопки в столбик */
+@media (max-width: 768px) {
+  .room-actions {
+    flex-direction: column;
+  }
+  .leave-room-btn,
+  .finish-room-btn {
+    width: 100%;
+  }
+}
